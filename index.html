@@ -1,0 +1,880 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>BDC Pipeline — Activity Tracker</title>
+<!--
+==============================================================================
+  BDC PIPELINE ACTIVITY TRACKER  v2.0  |  Internet-accessible shared portal
+  Powered by Firebase Realtime Database — all team members see live updates
+
+  HOW TO SHARE WITH YOUR TEAM (5 minutes):
+
+  STEP 1 — Create a free Firebase project
+    1. Go to: https://console.firebase.google.com
+    2. Click "Add project" → name it (e.g. bdc-tracker-mea) → Create
+
+  STEP 2 — Create a Realtime Database
+    1. Left sidebar: Build → Realtime Database
+    2. Click "Create Database" → choose region → "Start in test mode" → Enable
+
+  STEP 3 — Get your Firebase web config
+    1. Click the gear icon → Project Settings → General tab
+    2. Scroll to "Your apps" → click "</> Web" icon → Register app
+    3. Copy the entire firebaseConfig object values shown
+
+  STEP 4 — Paste your config into this file
+    1. Open this HTML file in any text editor (VS Code, Notepad++)
+    2. Find the line:   const FIREBASE_CONFIG = {
+    3. Replace each    "YOUR_..."  placeholder with your copied values
+
+  STEP 5 — Host and share the URL
+    • Netlify Drop (easiest): https://app.netlify.com/drop — drag & drop this file
+    • GitHub Pages: push to repo → Settings → Pages → Deploy from branch
+    • Any static web host, SAP BTP static site, or internal intranet server
+
+  NOTES:
+  • Firebase free tier supports 1 GB storage, 10 GB/mo bandwidth — more than enough.
+  • All team members share one live database; changes appear within seconds.
+  • Each user enters their name on first visit — names appear in "Updated By" column.
+  • If Firebase is NOT yet configured, the app still works (browser-local only).
+==============================================================================
+-->
+
+<!-- Firebase 9 Compat SDK (no bundler, single script tag) -->
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
+<!-- Chart.js v4 -->
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js"></script>
+
+<style>
+  :root {
+    --sap-blue: #1B90FF; --sap-dark-navy: #002A86; --sap-deep-navy: #00144A;
+    --sap-hyperlink: #0070F2; --sap-light-blue: #89D1FF; --sap-light-sky: #D1EFFF;
+    --sap-gray-light: #EAECEE; --sap-gray-mid: #999; --sap-gray-dark: #666;
+    --sap-black: #000; --sap-white: #FFF;
+    --status-not-started: #EAECEE; --status-in-progress: #FFF3CD; --status-completed: #D4EDDA;
+    --status-not-started-text: #555; --status-in-progress-text: #856404; --status-completed-text: #155724;
+    --radius: 6px; --shadow: 0 2px 8px rgba(0,0,0,0.10);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: '72 Brand','SAP-icons',Arial,sans-serif; background:#f4f6fb; color:var(--sap-black); min-height:100vh; }
+
+  /* HEADER */
+  .app-header { background:var(--sap-dark-navy); color:white; padding:0 32px; display:flex; align-items:center; height:64px; box-shadow:0 2px 6px rgba(0,0,0,0.3); position:sticky; top:0; z-index:100; }
+  .header-logo { height:28px; width:auto; margin-right:24px; flex-shrink:0; }
+  .header-divider { width:1px; height:32px; background:rgba(255,255,255,0.3); margin-right:24px; }
+  .header-title { font-size:18px; font-weight:600; letter-spacing:0.3px; color:white; flex:1; }
+  .header-subtitle { font-size:12px; color:var(--sap-light-blue); }
+  /* CONNECTION INDICATOR */
+  .conn-indicator { display:flex; align-items:center; gap:6px; font-size:11px; color:rgba(255,255,255,0.75); margin-left:20px; cursor:default; white-space:nowrap; }
+  .conn-dot { width:8px; height:8px; border-radius:50%; background:#ffc107; flex-shrink:0; transition:background .4s; }
+  .conn-dot.connected    { background:#28a745; }
+  .conn-dot.disconnected { background:#dc3545; }
+  .conn-dot.local        { background:#aaa; }
+  /* USER BADGE */
+  .user-badge { display:flex; align-items:center; gap:8px; margin-left:14px; cursor:pointer; padding:4px 10px; border-radius:20px; background:rgba(255,255,255,0.1); border:1px solid rgba(255,255,255,0.2); transition:background .2s; white-space:nowrap; }
+  .user-badge:hover { background:rgba(255,255,255,0.18); }
+  .user-avatar { width:26px; height:26px; border-radius:50%; background:var(--sap-blue); color:white; display:flex; align-items:center; justify-content:center; font-weight:700; font-size:11px; flex-shrink:0; }
+  .user-name-label { font-size:11px; color:rgba(255,255,255,0.85); }
+  /* SETUP BANNER */
+  .setup-banner { background:#fff3cd; border-bottom:2px solid #ffc107; padding:10px 32px; font-size:13px; color:#856404; display:none; align-items:center; gap:8px; }
+  .setup-banner a { color:#0070F2; font-weight:600; cursor:pointer; }
+  /* MODAL */
+  .modal-overlay { position:fixed; inset:0; background:rgba(0,0,0,0.55); z-index:10000; display:flex; align-items:center; justify-content:center; }
+  .modal-box { background:white; border-radius:10px; padding:32px; max-width:500px; width:92%; box-shadow:0 20px 60px rgba(0,0,0,0.25); }
+  .modal-box.setup-box { max-width:620px; max-height:82vh; overflow-y:auto; }
+  .modal-title { font-size:20px; font-weight:700; color:var(--sap-dark-navy); margin-bottom:10px; }
+  .modal-step { background:#f4f6fb; border-radius:6px; padding:13px 15px; margin-bottom:10px; font-size:13px; line-height:1.65; color:#333; }
+  .modal-step strong { color:var(--sap-dark-navy); }
+  .modal-step a { color:var(--sap-hyperlink); }
+  .modal-step code { background:#e8ecf0; padding:1px 5px; border-radius:3px; font-size:12px; }
+  /* TABS */
+  .tab-bar { background:var(--sap-white); border-bottom:2px solid var(--sap-gray-light); display:flex; padding:0 32px; gap:0; overflow-x:auto; position:sticky; top:64px; z-index:99; box-shadow:var(--shadow); }
+  .tab-btn { padding:14px 22px; border:none; background:transparent; color:var(--sap-gray-dark); font-size:14px; font-family:inherit; cursor:pointer; border-bottom:3px solid transparent; margin-bottom:-2px; white-space:nowrap; transition:color .2s,border-color .2s; font-weight:500; }
+  .tab-btn:hover { color:var(--sap-hyperlink); }
+  .tab-btn.active { color:var(--sap-hyperlink); border-bottom-color:var(--sap-hyperlink); font-weight:600; }
+  .tab-badge { display:inline-block; background:var(--sap-light-sky); color:var(--sap-hyperlink); border-radius:10px; padding:1px 7px; font-size:11px; font-weight:600; margin-left:6px; }
+  .tab-btn.active .tab-badge { background:var(--sap-hyperlink); color:white; }
+  /* MAIN */
+  .main { padding:24px 32px; max-width:1600px; margin:0 auto; }
+  .sheet-header { background:white; border-radius:var(--radius); padding:18px 24px; margin-bottom:20px; box-shadow:var(--shadow); border-left:5px solid var(--sap-blue); }
+  .sheet-title { font-size:16px; font-weight:600; color:var(--sap-dark-navy); }
+  .sheet-meta  { font-size:12px; color:var(--sap-gray-dark); margin-top:4px; }
+  /* TOOLBAR */
+  .toolbar { display:flex; align-items:center; gap:12px; margin-bottom:16px; flex-wrap:wrap; }
+  .search-box { flex:1; min-width:220px; max-width:360px; padding:8px 14px; border:1.5px solid var(--sap-gray-light); border-radius:var(--radius); font-size:14px; font-family:inherit; outline:none; transition:border-color .2s; }
+  .search-box:focus { border-color:var(--sap-blue); }
+  .filter-select { padding:8px 12px; border:1.5px solid var(--sap-gray-light); border-radius:var(--radius); font-size:13px; font-family:inherit; background:white; outline:none; cursor:pointer; }
+  .save-all-btn { margin-left:auto; padding:8px 20px; background:var(--sap-hyperlink); color:white; border:none; border-radius:var(--radius); font-size:13px; font-weight:600; font-family:inherit; cursor:pointer; transition:background .2s; }
+  .save-all-btn:hover { background:var(--sap-dark-navy); }
+  .export-btn { padding:8px 16px; background:white; color:var(--sap-hyperlink); border:1.5px solid var(--sap-hyperlink); border-radius:var(--radius); font-size:13px; font-family:inherit; cursor:pointer; transition:background .2s; }
+  .export-btn:hover { background:var(--sap-light-sky); }
+  /* TABLE */
+  .table-wrap { background:white; border-radius:var(--radius); box-shadow:var(--shadow); overflow:auto; max-height:calc(100vh - 300px); }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  thead th { background:var(--sap-dark-navy); color:white; padding:11px 14px; text-align:left; font-weight:600; white-space:nowrap; position:sticky; top:0; z-index:10; font-size:12px; letter-spacing:0.3px; }
+  thead th.activity-col { background:#0a3d8f; }
+  tbody tr { border-bottom:1px solid #f0f0f0; transition:background .15s; }
+  tbody tr:hover { background:#f8fbff; }
+  tbody td { padding:9px 14px; vertical-align:middle; }
+  .td-name  { font-weight:600; color:var(--sap-dark-navy); min-width:180px; }
+  .td-owner { color:var(--sap-gray-dark); font-size:12px; }
+  .status-pill { display:inline-block; padding:2px 10px; border-radius:12px; font-size:11px; font-weight:600; white-space:nowrap; }
+  .pill-opportunity { background:#cce5ff; color:#004085; }
+  .pill-no-pipe     { background:#f8d7da; color:#721c24; }
+  .pill-other       { background:var(--sap-gray-light); color:var(--sap-gray-dark); }
+  /* ACTIVITY DROPDOWNS */
+  .activity-cell { min-width:160px; }
+  .activity-select { width:100%; padding:5px 8px; border:1.5px solid var(--sap-gray-light); border-radius:4px; font-size:12px; font-family:inherit; background:white; cursor:pointer; outline:none; transition:border-color .2s,background .2s; }
+  .activity-select:focus { border-color:var(--sap-blue); }
+  .activity-select.status-not-started { background:var(--status-not-started); color:var(--status-not-started-text); }
+  .activity-select.status-in-progress { background:var(--status-in-progress); color:var(--status-in-progress-text); border-color:#ffc107; }
+  .activity-select.status-completed   { background:var(--status-completed);   color:var(--status-completed-text);   border-color:#28a745; }
+  .notes-input { width:100%; padding:5px 8px; border:1.5px solid var(--sap-gray-light); border-radius:4px; font-size:12px; font-family:inherit; resize:none; min-width:180px; height:34px; outline:none; transition:border-color .2s; background:#fafbff; }
+  .notes-input:focus { border-color:var(--sap-blue); height:60px; }
+  .td-updated-by { font-size:10px; color:#bbb; margin-top:3px; font-style:italic; line-height:1.3; }
+  .row-dirty td:first-child { border-left:3px solid var(--sap-blue); }
+  /* TOAST */
+  .toast { position:fixed; bottom:32px; right:32px; background:#155724; color:white; padding:12px 24px; border-radius:var(--radius); font-size:14px; font-weight:600; box-shadow:0 4px 12px rgba(0,0,0,0.2); z-index:9999; opacity:0; transform:translateY(16px); transition:opacity .3s,transform .3s; pointer-events:none; }
+  .toast.show { opacity:1; transform:translateY(0); }
+  /* EMPTY STATE */
+  .empty-state { text-align:center; padding:48px; color:var(--sap-gray-mid); font-size:14px; }
+  /* PAGER */
+  .pager { display:flex; align-items:center; gap:8px; margin-top:12px; font-size:13px; color:var(--sap-gray-dark); justify-content:flex-end; }
+  .page-btn { padding:5px 12px; border:1.5px solid var(--sap-gray-light); border-radius:var(--radius); background:white; cursor:pointer; font-size:12px; font-family:inherit; transition:background .2s,color .2s,border-color .2s; }
+  .page-btn:hover  { background:var(--sap-light-sky); color:var(--sap-hyperlink); border-color:var(--sap-hyperlink); }
+  .page-btn.active { background:var(--sap-hyperlink); color:white; border-color:var(--sap-hyperlink); }
+  .page-btn:disabled { opacity:.4; cursor:not-allowed; }
+  /* DASHBOARD */
+  .dashboard-grid { display:grid; grid-template-columns:repeat(4,1fr); gap:16px; margin-bottom:24px; }
+  .kpi-card { background:white; border-radius:var(--radius); padding:20px 24px; box-shadow:var(--shadow); border-top:4px solid var(--sap-blue); text-align:center; }
+  .kpi-val   { font-size:36px; font-weight:700; color:var(--sap-dark-navy); line-height:1; }
+  .kpi-label { font-size:13px; color:var(--sap-gray-dark); margin-top:6px; }
+  .kpi-sub   { font-size:11px; color:var(--sap-gray-mid); margin-top:2px; }
+  .charts-grid { display:grid; grid-template-columns:1fr 1fr; gap:20px; margin-bottom:24px; }
+  .chart-card { background:white; border-radius:var(--radius); padding:20px 24px; box-shadow:var(--shadow); }
+  .chart-card-wide { grid-column:1 / -1; }
+  .chart-title { font-size:14px; font-weight:600; color:var(--sap-dark-navy); margin-bottom:16px; padding-bottom:10px; border-bottom:1.5px solid var(--sap-gray-light); }
+  .chart-container { position:relative; height:260px; }
+  .chart-container-wide { position:relative; height:280px; }
+  .legend { display:flex; gap:20px; flex-wrap:wrap; margin-top:12px; font-size:12px; }
+  .legend-item { display:flex; align-items:center; gap:6px; }
+  .legend-dot  { width:12px; height:12px; border-radius:50%; flex-shrink:0; }
+  .recent-table { width:100%; border-collapse:collapse; font-size:13px; }
+  .recent-table th { background:var(--sap-gray-light); color:var(--sap-gray-dark); padding:8px 14px; text-align:left; font-weight:600; font-size:12px; }
+  .recent-table td { padding:8px 14px; border-bottom:1px solid #f0f0f0; }
+  .tab-content { display:none; }
+  .tab-content.active { display:block; }
+  ::-webkit-scrollbar { width:6px; height:6px; }
+  ::-webkit-scrollbar-track { background:#f0f0f0; }
+  ::-webkit-scrollbar-thumb { background:var(--sap-light-blue); border-radius:3px; }
+  .app-footer { text-align:center; padding:16px; font-size:11px; color:var(--sap-gray-mid); border-top:1px solid var(--sap-gray-light); margin-top:32px; }
+  @media (max-width:900px) {
+    .main { padding:12px 16px; }
+    .tab-bar { padding:0 8px; }
+    .dashboard-grid { grid-template-columns:repeat(2,1fr); }
+    .charts-grid { grid-template-columns:1fr; }
+  }
+</style>
+</head>
+<body>
+
+<!-- USER NAME MODAL -->
+<div id="userModal" class="modal-overlay" style="display:none">
+  <div class="modal-box" style="max-width:440px">
+    <div class="modal-title">Welcome to BDC Activity Tracker</div>
+    <p style="font-size:13px;color:#666;line-height:1.6;margin-bottom:20px">
+      This is a shared team tool. Enter your name so colleagues can see who made each update.
+    </p>
+    <input id="userNameInput" type="text" class="search-box"
+           placeholder="Your full name (e.g. Emad Hamdy)"
+           style="max-width:100%;margin-bottom:16px" autocomplete="name">
+    <button class="save-all-btn" id="userNameSave" style="width:100%;font-size:14px;padding:10px 20px">
+      Start Tracking &#10003;
+    </button>
+  </div>
+</div>
+
+<!-- FIREBASE SETUP MODAL -->
+<div id="setupModal" class="modal-overlay" style="display:none">
+  <div class="modal-box setup-box">
+    <div class="modal-title">Enable Team Sharing via Firebase</div>
+    <p style="font-size:13px;color:#666;margin-bottom:14px">
+      Follow these 5 steps to sync activity data across your whole team in real-time (free, ~5 minutes).
+    </p>
+    <div class="modal-step">
+      <strong>Step 1 &mdash; Create a free Firebase project</strong><br>
+      Go to <a href="https://console.firebase.google.com" target="_blank">console.firebase.google.com</a>
+      &rarr; "Add project" &rarr; name it (e.g. <em>bdc-tracker-mea</em>) &rarr; Create
+    </div>
+    <div class="modal-step">
+      <strong>Step 2 &mdash; Create a Realtime Database</strong><br>
+      In your project: Build &rarr; Realtime Database &rarr; "Create Database"<br>
+      Select a region &rarr; <strong>Start in test mode</strong> &rarr; Enable
+    </div>
+    <div class="modal-step">
+      <strong>Step 3 &mdash; Get your Firebase web config</strong><br>
+      Click the gear (Settings) &rarr; Project Settings &rarr; General &rarr; "Your apps" &rarr; <code>&lt;/&gt; Web</code><br>
+      Register the app &rarr; copy all values in the <code>firebaseConfig</code> object
+    </div>
+    <div class="modal-step">
+      <strong>Step 4 &mdash; Paste config into this file</strong><br>
+      Open this HTML file in any text editor &rarr; find <code>const FIREBASE_CONFIG = {</code><br>
+      Replace each <code>YOUR_...</code> value with your copied config values &rarr; Save
+    </div>
+    <div class="modal-step">
+      <strong>Step 5 &mdash; Host and share the URL</strong><br>
+      &bull; <a href="https://app.netlify.com/drop" target="_blank">Netlify Drop</a> &mdash; drag &amp; drop this file, get a URL instantly<br>
+      &bull; <a href="https://pages.github.com" target="_blank">GitHub Pages</a> &mdash; push to any repo, enable Pages in Settings<br>
+      &bull; Any static web host or SAP BTP site &mdash; upload this single HTML file
+    </div>
+    <p style="font-size:11px;color:#999;margin-bottom:16px">
+      Firebase free tier supports up to 1 GB storage and 10 GB/month bandwidth &mdash; more than enough for this tool.
+    </p>
+    <button class="save-all-btn" onclick="document.getElementById('setupModal').style.display='none'" style="width:100%">
+      Got it &mdash; I'll set it up
+    </button>
+  </div>
+</div>
+
+<!-- HEADER -->
+<header class="app-header">
+  <img class="header-logo" src="data:image/svg+xml;base64,PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0idXRmLTgiPz4KPCEtLSBHZW5lcmF0b3I6IEFkb2JlIElsbHVzdHJhdG9yIDI4LjMuMCwgU1ZHIEV4cG9ydCBQbHVnLUluIC4gU1ZHIFZlcnNpb246IDYuMDAgQnVpbGQgMCkgIC0tPgo8c3ZnIHZlcnNpb249IjEuMSIgaWQ9IkxheWVyXzEiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyIgeG1sbnM6eGxpbms9Imh0dHA6Ly93d3cudzMub3JnLzE5OTkveGxpbmsiIHg9IjBweCIgeT0iMHB4IgoJIHZpZXdCb3g9IjAgMCA0MTIuNCAyMDQiIHN0eWxlPSJlbmFibGUtYmFja2dyb3VuZDpuZXcgMCAwIDQxMi40IDIwNDsiIHhtbDpzcGFjZT0icHJlc2VydmUiPgo8c3R5bGUgdHlwZT0idGV4dC9jc3MiPgoJLnN0MHtmaWxsLXJ1bGU6ZXZlbm9kZDtjbGlwLXJ1bGU6ZXZlbm9kZDtmaWxsOnVybCgjU1ZHSURfMV8pO30KCS5zdDF7ZmlsbC1ydWxlOmV2ZW5vZGQ7Y2xpcC1ydWxlOmV2ZW5vZGQ7ZmlsbDojRkZGRkZGO30KPC9zdHlsZT4KPGc+CgkKCQk8bGluZWFyR3JhZGllbnQgaWQ9IlNWR0lEXzFfIiBncmFkaWVudFVuaXRzPSJ1c2VyU3BhY2VPblVzZSIgeDE9IjIwNi4xOSIgeTE9IjIwNiIgeDI9IjIwNi4xOSIgeTI9IjIiIGdyYWRpZW50VHJhbnNmb3JtPSJtYXRyaXgoMSAwIDAgLTEgMCAyMDYpIj4KCQk8c3RvcCAgb2Zmc2V0PSIwIiBzdHlsZT0ic3RvcC1jb2xvcjojMDBCOEYxIi8+CgkJPHN0b3AgIG9mZnNldD0iMi4wMDAwMDBlLTAyIiBzdHlsZT0ic3RvcC1jb2xvcjojMDFCNkYwIi8+CgkJPHN0b3AgIG9mZnNldD0iMC4zMSIgc3R5bGU9InN0b3AtY29sb3I6IzBEOTBEOSIvPgoJCTxzdG9wICBvZmZzZXQ9IjAuNTgiIHN0eWxlPSJzdG9wLWNvbG9yOiMxNzc1QzgiLz4KCQk8c3RvcCAgb2Zmc2V0PSIwLjgyIiBzdHlsZT0ic3RvcC1jb2xvcjojMUM2NUJGIi8+CgkJPHN0b3AgIG9mZnNldD0iMSIgc3R5bGU9InN0b3AtY29sb3I6IzFFNUZCQiIvPgoJPC9saW5lYXJHcmFkaWVudD4KCTxwb2x5bGluZSBjbGFzcz0ic3QwIiBwb2ludHM9IjAsMjA0IDIwOC40LDIwNCA0MTIuNCwwIDAsMCAwLDIwNCAJIi8+Cgk8cGF0aCBjbGFzcz0ic3QxIiBkPSJNMjQ0LjcsMzguNGgtNDAuNnY5Ni41bC0zNS41LTk2LjZoLTM1LjJsLTMwLjMsODAuN0MxMDAsOTguNyw3OSw5MS43LDYyLjQsODYuNEM1MS41LDgyLjksMzkuOCw3Ny43LDQwLDcyCgkJYzAuMS00LjcsNi4yLTksMTguNC04LjRjOC4yLDAuNCwxNS40LDEuMSwyOS43LDhsMTQuMS0yNC41Yy0xMy4xLTYuNi0zMS4yLTEwLjktNDYtMTAuOWgtMC4xYy0xNy4zLDAtMzEuNyw1LjYtNDAuNiwxNC44CgkJYy02LjIsNi4zLTkuNywxNC44LTkuNywyMy43QzUuNSw4Ny4yLDEwLjEsOTYsMTkuNywxMDNjOC4xLDUuOSwxOC41LDkuOCwyNy42LDEyLjZjMTEuMywzLjUsMjAuNSw2LjUsMjAuNCwxMwoJCWMtMC4xLDIuNC0xLDQuNy0yLjcsNi40Yy0yLjgsMi45LTcuMSw0LTEzLjEsNC4xYy0xMS41LDAuMi0yMC0xLjYtMzMuNi05LjZMNS44LDE1NC40YzE0LDgsMjkuOSwxMi4yLDQ2LDEyLjJoMi4xCgkJYzE0LjItMC4yLDI1LjctNC4zLDM0LjktMTEuN2MwLjUtMC40LDEtMC44LDEuNS0xLjNsLTQuMSwxMC45SDEyM2w2LjItMTguOGM3LDIuMywxNC4zLDMuNSwyMS43LDMuNGM3LjIsMCwxNC4zLTEuMSwyMS4yLTMuMgoJCWw2LDE4LjZoNjAuMXYtMzloMTMuMWMzMS43LDAsNTAuNS0xNi4yLDUwLjUtNDMuMkMzMDEuNyw1Mi4yLDI4My41LDM4LjQsMjQ0LjcsMzguNHogTTE1MC45LDEyMWMtNC40LDAtOC44LTAuNy0xMy0yLjNsMTIuOS00MC42CgkJaDAuMmwxMi42LDQwLjdDMTU5LjYsMTIwLjMsMTU1LjIsMTIxLDE1MC45LDEyMXogTTI0Ny4xLDk3LjdoLTguOVY2NC45aDguOWMxMS45LDAsMjEuNCw0LDIxLjQsMTYuMQoJCUMyNjguNSw5My43LDI1OSw5Ny42LDI0Ny4xLDk3LjciLz4KPC9nPgo8L3N2Zz4K" alt="SAP">
+  <div class="header-divider"></div>
+  <div class="header-title">BDC Pipeline — Business Development Activity Tracker</div>
+  <div class="header-subtitle">MEA North &nbsp;|&nbsp; Nov 2026</div>
+  <div class="conn-indicator" id="connIndicator">
+    <div class="conn-dot" id="connDot"></div>
+    <span id="connText">Connecting…</span>
+  </div>
+  <div class="user-badge" id="userBadge" onclick="promptUserName(true)" title="Click to change your name">
+    <div class="user-avatar" id="userAvatar">?</div>
+    <span class="user-name-label" id="userNameDisplay">Set name</span>
+  </div>
+</header>
+
+<!-- Setup warning (shown when Firebase not yet configured) -->
+<div id="setupBanner" class="setup-banner">
+  &#9888; <strong>Firebase not configured</strong> &mdash; activity data is saved to your browser only and not shared with the team.
+  &nbsp;<a onclick="document.getElementById('setupModal').style.display='flex'">View setup instructions &rarr;</a>
+</div>
+
+<!-- TAB BAR -->
+<nav class="tab-bar" id="tabBar">
+  <button class="tab-btn active" data-tab="dashboard">Dashboard</button>
+  <button class="tab-btn" data-tab="sheet1">Ranked &#8212; No BDC <span class="tab-badge">143</span></button>
+  <button class="tab-btn" data-tab="sheet2">Opportunity &#8212; No Assessment <span class="tab-badge">134</span></button>
+  <button class="tab-btn" data-tab="sheet3">Customers &#8212; Run Assessment <span class="tab-badge">9</span></button>
+  <button class="tab-btn" data-tab="sheet4">RISE Deals <span class="tab-badge">62</span></button>
+</nav>
+
+<!-- MAIN -->
+<main class="main">
+  <div class="tab-content active" id="tab-dashboard">
+    <div class="dashboard-grid" id="kpiCards"></div>
+    <div class="charts-grid">
+      <div class="chart-card">
+        <div class="chart-title">Activity Completion — Overall</div>
+        <div class="chart-container"><canvas id="chartOverall"></canvas></div>
+        <div class="legend">
+          <div class="legend-item"><div class="legend-dot" style="background:#EAECEE;border:1px solid #aaa"></div> Not Started</div>
+          <div class="legend-item"><div class="legend-dot" style="background:#ffc107"></div> In Progress</div>
+          <div class="legend-item"><div class="legend-dot" style="background:#28a745"></div> Completed</div>
+        </div>
+      </div>
+      <div class="chart-card">
+        <div class="chart-title">Progress by Sheet</div>
+        <div class="chart-container"><canvas id="chartBySheet"></canvas></div>
+      </div>
+      <div class="chart-card chart-card-wide">
+        <div class="chart-title">Activity Progress per Category</div>
+        <div class="chart-container-wide"><canvas id="chartByActivity"></canvas></div>
+      </div>
+    </div>
+    <div class="chart-card">
+      <div class="chart-title">Recent Updates by Team Members</div>
+      <div id="recentUpdates" style="overflow:auto;max-height:260px;"></div>
+    </div>
+  </div>
+  <div class="tab-content" id="tab-sheet1"></div>
+  <div class="tab-content" id="tab-sheet2"></div>
+  <div class="tab-content" id="tab-sheet3"></div>
+  <div class="tab-content" id="tab-sheet4"></div>
+</main>
+
+<footer class="app-footer">SAP Internal &nbsp;|&nbsp; BDC Pipeline Tracker &nbsp;|&nbsp; Data as of Nov 2026 &nbsp;|&nbsp; Powered by Firebase Realtime Database</footer>
+<div class="toast" id="toast"></div>
+
+<script>
+// ================================================================
+// FIREBASE CONFIGURATION
+// Replace every "YOUR_..." value with your Firebase project config.
+// See setup instructions in the HTML comments at the top of this file.
+// ================================================================
+const FIREBASE_CONFIG = {
+  apiKey:            "YOUR_API_KEY",
+  authDomain:        "YOUR_PROJECT_ID.firebaseapp.com",
+  databaseURL:       "https://YOUR_PROJECT_ID-default-rtdb.firebaseio.com",
+  projectId:         "YOUR_PROJECT_ID",
+  storageBucket:     "YOUR_PROJECT_ID.appspot.com",
+  messagingSenderId: "YOUR_SENDER_ID",
+  appId:             "YOUR_APP_ID"
+};
+
+// ================================================================
+// DATA
+// ================================================================
+const APP_DATA = {"sheet1": {"key": "ranked_no_bdc", "label": "Ranked - No BDC", "icon": "chart-bar", "customers": [{"id": "7322175", "rank": 1, "name": "alfanar", "owner": "HASAN, Mohammed", "sap_id": "I067872", "segment": "Enterprise", "status": "Opportunity", "score": 46}, {"id": "7828010", "rank": 2, "name": "National Agriculture Development", "owner": "FARRAG, Walid", "sap_id": "I074929", "segment": "Enterprise", "status": "Opportunity", "score": 43}, {"id": "21444742", "rank": 3, "name": "National Gas and Industrialization Co.", "owner": "MASHAT, Nour", "sap_id": "I563466", "segment": "Enterprise", "status": "No Pipe", "score": 41}, {"id": "178485", "rank": 4, "name": "Saudi Arabian Oil", "owner": "Huybrechts, Wim", "sap_id": "I024403", "segment": "Enterprise", "status": "Opportunity", "score": 40}, {"id": "2130427", "rank": 5, "name": "Yusuf Ahmed Alghanim & Sons Co. WLL", "owner": "ABU RUB, Sarah", "sap_id": "I509562", "segment": "Enterprise", "status": "Opportunity", "score": 40}, {"id": "2952710", "rank": 6, "name": "El Araby Company for Trading &", "owner": "HASHEM, Tarek", "sap_id": "I067233", "segment": "Enterprise", "status": "Opportunity", "score": 40}, {"id": "3931957", "rank": 7, "name": "Saudi Arabian Airlines", "owner": "HASAN, Mohammed", "sap_id": "I067872", "segment": "Enterprise", "status": "Opportunity", "score": 40}, {"id": "4172427", "rank": 8, "name": "Saudi Electricity Company (SEC)", "owner": "Aljeshi, Ahmed", "sap_id": "I771474", "segment": "Enterprise", "status": "Opportunity", "score": 40}, {"id": "4706421", "rank": 9, "name": "Rabigh Refining & Petrochemical Co.", "owner": "ALOBAID, Rana", "sap_id": "I584599", "segment": "Enterprise", "status": "Opportunity", "score": 40}, {"id": "5934679", "rank": 10, "name": "Oil & Gas", "owner": "Khan, Haroon", "sap_id": "I344758", "segment": "Enterprise", "status": "Opportunity", "score": 40}, {"id": "6626124", "rank": 11, "name": "Abu Dhabi National Oil Company", "owner": "ALKHATIB, Faisal", "sap_id": "I336355", "segment": "Enterprise", "status": "Opportunity", "score": 40}, {"id": "7090685", "rank": 12, "name": "Saudi Central Bank", "owner": "ALRASHEED, Riyad", "sap_id": "I354934", "segment": "Enterprise", "status": "Opportunity", "score": 40}, {"id": "10392996", "rank": 13, "name": "Abdulhadi Abdullah Al Qahtani Sons", "owner": "ALRASHIDI, Magid", "sap_id": "I077339", "segment": "Enterprise", "status": "Opportunity", "score": 40}, {"id": "10394521", "rank": 14, "name": "Industrialization & Energy Service Co.", "owner": "SALIM, Samar", "sap_id": "I564290", "segment": "Enterprise", "status": "Opportunity", "score": 40}, {"id": "15928862", "rank": 15, "name": "Saudi Aramco Jubail Refinery", "owner": "SHAMMASI, Ahmed", "sap_id": "I062050", "segment": "Enterprise", "status": "Opportunity", "score": 40}, {"id": "50078095", "rank": 16, "name": "Qiddiya Investment Company", "owner": "Alsobaie, Saud", "sap_id": "I347181", "segment": "Enterprise", "status": "Opportunity", "score": 40}, {"id": "1237876", "rank": 17, "name": "ALMARAI COMPANY", "owner": "FARRAG, Walid", "sap_id": "I074929", "segment": "Enterprise", "status": "No Pipe", "score": 38}, {"id": "3905044", "rank": 18, "name": "ABDULLAH ABUNAYYAN TRADING CORPORATION", "owner": "AlSudays, Nuha", "sap_id": "I760848", "segment": "Enterprise", "status": "No Pipe", "score": 38}, {"id": "7254730", "rank": 19, "name": "Saudi Telecom Company", "owner": "ALRASHIDI, Magid", "sap_id": "I077339", "segment": "Enterprise", "status": "No Pipe", "score": 38}, {"id": "8790073", "rank": 20, "name": "Arabian Drilling Company", "owner": "SALIM, Samar", "sap_id": "I564290", "segment": "Enterprise", "status": "No Pipe", "score": 38}, {"id": "9951007", "rank": 21, "name": "African Export Import Bank", "owner": "HASHEM, Tarek", "sap_id": "I067233", "segment": "Enterprise", "status": "No Pipe", "score": 38}, {"id": "10395296", "rank": 22, "name": "Catrion Catering Holding Company", "owner": "HASAN, Mohammed", "sap_id": "I067872", "segment": "Enterprise", "status": "No Pipe", "score": 38}, {"id": "12697879", "rank": 23, "name": "Yanbu Aramco Sinopec Refining", "owner": "SHAMMASI, Ahmed", "sap_id": "I062050", "segment": "Enterprise", "status": "No Pipe", "score": 38}, {"id": "14188182", "rank": 24, "name": "Edita Food Industries", "owner": "HASHEM, Tarek", "sap_id": "I067233", "segment": "Enterprise", "status": "No Pipe", "score": 38}, {"id": "14533420", "rank": 25, "name": "Tatweer Education Holding Company", "owner": "ALMASHHOUR, Alaa", "sap_id": "I503315", "segment": "Enterprise", "status": "No Pipe", "score": 38}, {"id": "30164893", "rank": 26, "name": "Basra Oil Company", "owner": "AL-AJWAD, Mahdi", "sap_id": "I555201", "segment": "Enterprise", "status": "No Pipe", "score": 38}, {"id": "50061537", "rank": 27, "name": "NEOM Company", "owner": "HASAN, Mohammed", "sap_id": "I067872", "segment": "Enterprise", "status": "No Pipe", "score": 38}, {"id": "165499", "rank": 28, "name": "Equate Petrochemical Company", "owner": "ALQINAI, Mohammad", "sap_id": "I588058", "segment": "Enterprise", "status": "Opportunity", "score": 37}, {"id": "1092922", "rank": 29, "name": "Exolum Corporation SA", "owner": "Lopez Esco, Patricia", "sap_id": "I337747", "segment": "Enterprise", "status": "Opportunity", "score": 37}, {"id": "2480584", "rank": 30, "name": "Sahara International Petrochemical", "owner": "ALOBAID, Rana", "sap_id": "I584599", "segment": "Enterprise", "status": "Opportunity", "score": 37}, {"id": "9074616", "rank": 31, "name": "Saudi Aramco Total Refining", "owner": "ALOBAID, Rana", "sap_id": "I584599", "segment": "Enterprise", "status": "Opportunity", "score": 37}, {"id": "9255307", "rank": 32, "name": "The Egyptian General Petroleum", "owner": "SHALABY, Nada", "sap_id": "I535452", "segment": "Enterprise", "status": "Opportunity", "score": 37}, {"id": "10220956", "rank": 33, "name": "Al-Kifah Holding Company", "owner": "HASAN, Mohammed", "sap_id": "I067872", "segment": "Enterprise", "status": "Opportunity", "score": 37}, {"id": "11074623", "rank": 34, "name": "Ministry of Defence (MODA)", "owner": "Alshaikh, Abdullah", "sap_id": "I777586", "segment": "Enterprise", "status": "Opportunity", "score": 37}, {"id": "11112088", "rank": 35, "name": "KSU King Saud University", "owner": "Abid, Hussah", "sap_id": "I770060", "segment": "Enterprise", "status": "Opportunity", "score": 37}, {"id": "20793505", "rank": 36, "name": "Johns Hopkins Aramco Healthcare Company", "owner": "Huybrechts, Wim", "sap_id": "I024403", "segment": "Enterprise", "status": "Opportunity", "score": 37}, {"id": "21770684", "rank": 37, "name": "Royal Commission for Riyadh City", "owner": "ALSHOWAIER, Sarah", "sap_id": "I758047", "segment": "Enterprise", "status": "Opportunity", "score": 37}, {"id": "29080333", "rank": 38, "name": "Saudi Technology and Security", "owner": "ALBAWARDI, Abdulrahman", "sap_id": "I527139", "segment": "Enterprise", "status": "Opportunity", "score": 37}, {"id": "35298750", "rank": 39, "name": "Diriyah Company", "owner": "ALSHOWAIER, Sarah", "sap_id": "I758047", "segment": "Enterprise", "status": "Opportunity", "score": 37}, {"id": "50085227", "rank": 40, "name": "ICUBE", "owner": "Fourgs, Martin", "sap_id": "I583097", "segment": "Enterprise", "status": "Opportunity", "score": 37}, {"id": "956378", "rank": 41, "name": "Aluminium Bahrain BSC (ALBA)", "owner": "FARAJ, Rasool", "sap_id": "I517289", "segment": "Enterprise", "status": "No Pipe", "score": 35}, {"id": "1152689", "rank": 42, "name": "Riyadh Cables group company", "owner": "ALRASHIDI, Magid", "sap_id": "I077339", "segment": "Enterprise", "status": "No Pipe", "score": 35}, {"id": "1199983", "rank": 43, "name": "Controller General of Accounts (CGA)", "owner": "Khan, Haroon", "sap_id": "I344758", "segment": "Enterprise", "status": "No Pipe", "score": 35}, {"id": "1245928", "rank": 44, "name": "TASNEE", "owner": "Al lahb, Abdulrhman", "sap_id": "I764841", "segment": "Enterprise", "status": "No Pipe", "score": 35}, {"id": "3285276", "rank": 45, "name": "OCP - SA", "owner": "Ftouh, Ali", "sap_id": "I336614", "segment": "Enterprise", "status": "No Pipe", "score": 35}, {"id": "4198827", "rank": 46, "name": "Electricity and Water Authority", "owner": "FARAJ, Rasool", "sap_id": "I517289", "segment": "Enterprise", "status": "No Pipe", "score": 35}, {"id": "4313185", "rank": 47, "name": "Islamic Development Bank", "owner": "GHASSAN, Karim", "sap_id": "I566286", "segment": "Enterprise", "status": "No Pipe", "score": 35}, {"id": "5963756", "rank": 48, "name": "MINISTERE DE L", "owner": "EL AIDI, Sanae", "sap_id": "I568453", "segment": "Enterprise", "status": "No Pipe", "score": 35}, {"id": "7761832", "rank": 49, "name": "Saudi Industrial Development Fund", "owner": "ALRASHEED, Riyad", "sap_id": "I354934", "segment": "Enterprise", "status": "No Pipe", "score": 35}, {"id": "7828072", "rank": 50, "name": "Qatar Petrochemical Company (QAPCO)", "owner": "KHAJAVI, Farbod", "sap_id": "I335225", "segment": "Enterprise", "status": "No Pipe", "score": 35}, {"id": "7836963", "rank": 51, "name": "Ministry of Municipal Rural", "owner": "Abid, Hussah", "sap_id": "I770060", "segment": "Enterprise", "status": "No Pipe", "score": 35}, {"id": "10252806", "rank": 52, "name": "AL-HASSAN GHASI IBRAHIM SHAKER CO.", "owner": "MASHAT, Nour", "sap_id": "I563466", "segment": "Enterprise", "status": "No Pipe", "score": 35}, {"id": "10393931", "rank": 53, "name": "National Petroleum Services Co.", "owner": "ALQINAI, Mohammad", "sap_id": "I588058", "segment": "Enterprise", "status": "No Pipe", "score": 35}, {"id": "10395242", "rank": 54, "name": "Saudi Water Authority", "owner": "Al lahb, Abdulrhman", "sap_id": "I764841", "segment": "Enterprise", "status": "No Pipe", "score": 35}, {"id": "12597963", "rank": 55, "name": "Elm Company", "owner": "Al lahb, Abdulrhman", "sap_id": "I764841", "segment": "Enterprise", "status": "No Pipe", "score": 35}, {"id": "12886433", "rank": 56, "name": "AL WATANIA FOR INDUSTRIES LTD", "owner": "ALSHOWAIER, Sarah", "sap_id": "I758047", "segment": "Enterprise", "status": "No Pipe", "score": 35}, {"id": "13141221", "rank": 57, "name": "Takween Advanced Industries", "owner": "AL RASHIDI, Manal", "sap_id": "I341111", "segment": "Enterprise", "status": "No Pipe", "score": 35}, {"id": "21187773", "rank": 58, "name": "Foulath Holding BSC (Closed)", "owner": "FARAJ, Rasool", "sap_id": "I517289", "segment": "Enterprise", "status": "No Pipe", "score": 35}, {"id": "23911825", "rank": 59, "name": "Geidea", "owner": "ALSHOWAIER, Sarah", "sap_id": "I758047", "segment": "Enterprise", "status": "No Pipe", "score": 35}, {"id": "50070116", "rank": 60, "name": "Saudi Arabian Military Industries", "owner": "Alshaikh, Abdullah", "sap_id": "I777586", "segment": "Enterprise", "status": "No Pipe", "score": 35}, {"id": "50078633", "rank": 61, "name": "Red Sea Global Company", "owner": "TOUMEH, Fadi", "sap_id": "I342904", "segment": "Enterprise", "status": "No Pipe", "score": 35}, {"id": "50084999", "rank": 62, "name": "Saudi Entertainment Ventures", "owner": "Alsobaie, Saud", "sap_id": "I347181", "segment": "Enterprise", "status": "No Pipe", "score": 35}, {"id": "50123933", "rank": 63, "name": "Gen. Authority for Military Industries", "owner": "ABUABAT, Saad", "sap_id": "I547834", "segment": "Enterprise", "status": "No Pipe", "score": 35}, {"id": "50284291", "rank": 64, "name": "The Water Transmission and Technologies", "owner": "ABDUL HADI, Eyad", "sap_id": "I301607", "segment": "Enterprise", "status": "No Pipe", "score": 35}, {"id": "3134486", "rank": 65, "name": "VIDRALA, S.A.", "owner": "Salcedo Urbina, Neria", "sap_id": "I508281", "segment": "Enterprise", "status": "Opportunity", "score": 34}, {"id": "4573374", "rank": 66, "name": "Ministry of Investment of Saudi Arabia", "owner": "ALMASHHOUR, Alaa", "sap_id": "I503315", "segment": "Enterprise", "status": "Opportunity", "score": 34}, {"id": "10347738", "rank": 67, "name": "Saudi Aramco Base Oil Company - Luberef", "owner": "SHAMMASI, Ahmed", "sap_id": "I062050", "segment": "Enterprise", "status": "Opportunity", "score": 34}, {"id": "12050500", "rank": 68, "name": "SADAFCO", "owner": "FARRAG, Walid", "sap_id": "I074929", "segment": "Enterprise", "status": "Opportunity", "score": 34}, {"id": "13527959", "rank": 69, "name": "Al-Dawaa Medical Services Co. JSL", "owner": "Al lahb, Abdulrhman", "sap_id": "I764841", "segment": "Enterprise", "status": "Opportunity", "score": 34}, {"id": "15836821", "rank": 70, "name": "Sadara Chemical Company", "owner": "ALOBAID, Rana", "sap_id": "I584599", "segment": "Enterprise", "status": "Opportunity", "score": 34}, {"id": "50210547", "rank": 71, "name": "CITRA", "owner": "Sumaira, Saad", "sap_id": "I765537", "segment": "Enterprise", "status": "Opportunity", "score": 34}, {"id": "11193418", "rank": 72, "name": "KAMA For Coating and Manufacturing", "owner": "El Daly, Tarek", "sap_id": "I773795", "segment": "Corporate", "status": "Opportunity", "score": 33}, {"id": "50399977", "rank": 73, "name": "Arma Soap and", "owner": "El Daly, Tarek", "sap_id": "I773795", "segment": "Corporate", "status": "Opportunity", "score": 33}, {"id": "210775", "rank": 74, "name": "Qatar Chemical Company Limited", "owner": "KHAJAVI, Farbod", "sap_id": "I335225", "segment": "Enterprise", "status": "No Pipe", "score": 32}, {"id": "1166318", "rank": 75, "name": "SONATRACH", "owner": "Mohammedi, Nassima", "sap_id": "I351751", "segment": "Enterprise", "status": "No Pipe", "score": 32}, {"id": "2064507", "rank": 76, "name": "Itissalat Al Maghrib S.A.", "owner": "Anwer, Mostafa", "sap_id": "I768784", "segment": "Enterprise", "status": "No Pipe", "score": 32}, {"id": "2498926", "rank": 77, "name": "Al Ittefaq Steel Products Co.", "owner": "TOUMEH, Fadi", "sap_id": "I342904", "segment": "Enterprise", "status": "No Pipe", "score": 32}, {"id": "3718522", "rank": 78, "name": "Methanol Chemicals Company", "owner": "ABDUL HADI, Eyad", "sap_id": "I301607", "segment": "Enterprise", "status": "No Pipe", "score": 32}, {"id": "4361112", "rank": 79, "name": "Sahara Petrochemical Company", "owner": "ALOBAID, Rana", "sap_id": "I584599", "segment": "Enterprise", "status": "No Pipe", "score": 32}, {"id": "4652437", "rank": 80, "name": "Saeed Mohammed Obeid Binzagr Co.", "owner": "MOWAKI, Yasser", "sap_id": "I055733", "segment": "Enterprise", "status": "No Pipe", "score": 32}, {"id": "4855472", "rank": 81, "name": "ADVANCED PETROCHEMICAL COMPANY", "owner": "ABDUL HADI, Eyad", "sap_id": "I301607", "segment": "Enterprise", "status": "No Pipe", "score": 32}, {"id": "5224680", "rank": 82, "name": "Al Majdouie Group", "owner": "MASHAT, Nour", "sap_id": "I563466", "segment": "Enterprise", "status": "No Pipe", "score": 32}, {"id": "6742154", "rank": 83, "name": "Ministry of Education", "owner": "ALMASHHOUR, Alaa", "sap_id": "I503315", "segment": "Enterprise", "status": "No Pipe", "score": 32}, {"id": "6970368", "rank": 84, "name": "King Abdullah University of Science", "owner": "Abid, Hussah", "sap_id": "I770060", "segment": "Enterprise", "status": "No Pipe", "score": 32}, {"id": "7145078", "rank": 85, "name": "INWI", "owner": "EL AIDI, Sanae", "sap_id": "I568453", "segment": "Enterprise", "status": "No Pipe", "score": 32}, {"id": "7346914", "rank": 86, "name": "National Petrochemical Industrial", "owner": "ALSHOWAIER, Sarah", "sap_id": "I758047", "segment": "Enterprise", "status": "No Pipe", "score": 32}, {"id": "7408881", "rank": 87, "name": "Etihad Etisalat Company (Mobily)", "owner": "ALRASHIDI, Magid", "sap_id": "I077339", "segment": "Enterprise", "status": "No Pipe", "score": 32}, {"id": "7894676", "rank": 88, "name": "METRO MARKETS FOR TRADING & DISTRIBUTION", "owner": "HASHEM, Tarek", "sap_id": "I067233", "segment": "Enterprise", "status": "No Pipe", "score": 32}, {"id": "10113416", "rank": 89, "name": "Saudi Company for Hardware", "owner": "FARRAG, Walid", "sap_id": "I074929", "segment": "Enterprise", "status": "No Pipe", "score": 32}, {"id": "10393073", "rank": 90, "name": "Basamh Trading and Industries Group", "owner": "MOWAKI, Yasser", "sap_id": "I055733", "segment": "Enterprise", "status": "No Pipe", "score": 32}, {"id": "10394352", "rank": 91, "name": "E A Juffali & Brothers", "owner": "MASHAT, Nour", "sap_id": "I563466", "segment": "Enterprise", "status": "No Pipe", "score": 32}, {"id": "10395401", "rank": 92, "name": "Tas'helat Marketing Company", "owner": "Huybrechts, Wim", "sap_id": "I024403", "segment": "Enterprise", "status": "No Pipe", "score": 32}, {"id": "11605365", "rank": 93, "name": "Al Mansour Automotive Company", "owner": "HASHEM, Tarek", "sap_id": "I067233", "segment": "Enterprise", "status": "No Pipe", "score": 32}, {"id": "11960979", "rank": 94, "name": "SIFCA", "owner": "Ftouh, Ali", "sap_id": "I336614", "segment": "Enterprise", "status": "No Pipe", "score": 32}, {"id": "14288867", "rank": 95, "name": "AL KAMAL IMPORT OFFICE COMPANY LIMITED", "owner": "MASHAT, Nour", "sap_id": "I563466", "segment": "Enterprise", "status": "No Pipe", "score": 32}, {"id": "14777749", "rank": 96, "name": "OFFICE NATIONAL DE", "owner": "EL AIDI, Sanae", "sap_id": "I568453", "segment": "Enterprise", "status": "No Pipe", "score": 32}, {"id": "18126373", "rank": 97, "name": "Saudi Real Estate", "owner": "TOUMEH, Fadi", "sap_id": "I342904", "segment": "Enterprise", "status": "No Pipe", "score": 32}, {"id": "24568653", "rank": 98, "name": "Al Mansour International Distribution", "owner": "HASHEM, Tarek", "sap_id": "I067233", "segment": "Enterprise", "status": "No Pipe", "score": 32}, {"id": "26041486", "rank": 99, "name": "Saudi Arabian Football Federation", "owner": "ALBAWARDI, Abdulrahman", "sap_id": "I527139", "segment": "Enterprise", "status": "No Pipe", "score": 32}, {"id": "27491048", "rank": 100, "name": "The Royal Commission of Al-Ula", "owner": "ALRASHIDI, Magid", "sap_id": "I077339", "segment": "Enterprise", "status": "No Pipe", "score": 32}, {"id": "31514227", "rank": 101, "name": "Saudi Irrigation Organization", "owner": "ALBAWARDI, Abdulrahman", "sap_id": "I527139", "segment": "Enterprise", "status": "No Pipe", "score": 32}, {"id": "50034672", "rank": 102, "name": "Kuwait Integrated Petroleum Industries", "owner": "ALQINAI, Mohammad", "sap_id": "I588058", "segment": "Enterprise", "status": "No Pipe", "score": 32}, {"id": "50096705", "rank": 103, "name": "Chemical Industries Holding Company", "owner": "Yakoub, Bergitte", "sap_id": "I349722", "segment": "Enterprise", "status": "No Pipe", "score": 32}, {"id": "50114172", "rank": 104, "name": "SADV", "owner": "Ftouh, Ali", "sap_id": "I336614", "segment": "Enterprise", "status": "No Pipe", "score": 32}, {"id": "50775499", "rank": 105, "name": "Basra Governorate Diwan", "owner": "AL-AJWAD, Mahdi", "sap_id": "I555201", "segment": "Enterprise", "status": "No Pipe", "score": 32}, {"id": "4313183", "rank": 106, "name": "Talaat Moustafa Group", "owner": "Youssef, Ahmed", "sap_id": "I748388", "segment": "Corporate", "status": "Opportunity", "score": 30}, {"id": "10394381", "rank": 107, "name": "Herfy Food Services Co.", "owner": "ALENAZI, Majd", "sap_id": "I760305", "segment": "Corporate", "status": "Opportunity", "score": 30}, {"id": "11159988", "rank": 108, "name": "Fauji Foundation", "owner": "ADEEL, Muhammad", "sap_id": "I350861", "segment": "Corporate", "status": "Opportunity", "score": 30}, {"id": "30000582", "rank": 109, "name": "Novatex Limited", "owner": "Farooqi, Ijlal", "sap_id": "I342177", "segment": "Corporate", "status": "Opportunity", "score": 30}, {"id": "7866617", "rank": 110, "name": "Dubai Refreshment P.J.S.C", "owner": "NABIL, Ali", "sap_id": "I348597", "segment": "Corporate", "status": "No Pipe", "score": 28}, {"id": "9376243", "rank": 111, "name": "Wasl LLC", "owner": "Khattab, Soliman", "sap_id": "I516082", "segment": "Corporate", "status": "No Pipe", "score": 28}, {"id": "27118822", "rank": 112, "name": "Milling Company 4", "owner": "Alturkistani, Ammar", "sap_id": "I769992", "segment": "Corporate", "status": "No Pipe", "score": 28}, {"id": "11526978", "rank": 113, "name": "SOLB STEEL CO.", "owner": "ZAHID, Fahad", "sap_id": "I344761", "segment": "Corporate", "status": "Opportunity", "score": 27}, {"id": "12592907", "rank": 114, "name": "JAL International Ltd", "owner": "BANAT, Emad", "sap_id": "I079778", "segment": "Corporate", "status": "Opportunity", "score": 27}, {"id": "13730531", "rank": 115, "name": "Pharma Overseas", "owner": "KAMEL, Maha", "sap_id": "I584438", "segment": "Corporate", "status": "Opportunity", "score": 27}, {"id": "14659587", "rank": 116, "name": "Samnan Trading And Maintenance Co", "owner": "ALAMIRI, Houthaifa", "sap_id": "I318232", "segment": "Corporate", "status": "Opportunity", "score": 27}, {"id": "14985343", "rank": 117, "name": "Berain Company", "owner": "SHALABI, Samara", "sap_id": "I585081", "segment": "Corporate", "status": "Opportunity", "score": 27}, {"id": "18562794", "rank": 118, "name": "Global Investment company", "owner": "SHALABI, Samara", "sap_id": "I585081", "segment": "Corporate", "status": "Opportunity", "score": 27}, {"id": "3627620", "rank": 119, "name": "LAPROPHAN LABORATOIRE DE PRODUITS", "owner": "Raguigue, Yassine", "sap_id": "I569753", "segment": "Corporate", "status": "No Pipe", "score": 25}, {"id": "6815560", "rank": 120, "name": "Dubai Cable Co. (Private) Limited", "owner": "AZAR, Eddy", "sap_id": "I518681", "segment": "Corporate", "status": "No Pipe", "score": 25}, {"id": "9222954", "rank": 121, "name": "King Abdullah Petroleum Studies", "owner": "ALMASHHOUR, Alaa", "sap_id": "I503315", "segment": "Corporate", "status": "No Pipe", "score": 25}, {"id": "10250550", "rank": 122, "name": "ARABIAN GULF FACTORIES FOR PLASTIC AND", "owner": "AL RASHIDI, Manal", "sap_id": "I341111", "segment": "Corporate", "status": "No Pipe", "score": 25}, {"id": "10990217", "rank": 123, "name": "Tapal Tea (Pvt)", "owner": "Farooqi, Ijlal", "sap_id": "I342177", "segment": "Corporate", "status": "No Pipe", "score": 25}, {"id": "15068603", "rank": 124, "name": "International Textile Limited", "owner": "SUHAIL, Adeel", "sap_id": "I353260", "segment": "Corporate", "status": "No Pipe", "score": 25}, {"id": "18860615", "rank": 125, "name": "Caisse Nationale d'Assurance Maladie", "owner": "Kwenda, Aristide", "sap_id": "I058894", "segment": "Corporate", "status": "No Pipe", "score": 25}, {"id": "28221261", "rank": 126, "name": "Arabian Mills", "owner": "Salah, Khalid", "sap_id": "I072646", "segment": "Corporate", "status": "No Pipe", "score": 25}, {"id": "37644444", "rank": 127, "name": "SAUDI AIRLINES CARGO COMPANY", "owner": "BANAT, Emad", "sap_id": "I079778", "segment": "Corporate", "status": "No Pipe", "score": 25}, {"id": "50010827", "rank": 128, "name": "Madinat AlDawaa Co.", "owner": "Al lahb, Abdulrhman", "sap_id": "I764841", "segment": "Corporate", "status": "No Pipe", "score": 25}, {"id": "6515385", "rank": 129, "name": "Mohammad Yusuf Naghi", "owner": "Alturkistani, Ammar", "sap_id": "I769992", "segment": "Corporate", "status": "Opportunity", "score": 24}, {"id": "3991631", "rank": 130, "name": "Universal Metal Coating Co. Ltd.", "owner": "Alturkistani, Ammar", "sap_id": "I769992", "segment": "Corporate", "status": "No Pipe", "score": 22}, {"id": "8305961", "rank": 131, "name": "Technical and Vocational Training Corp.", "owner": "AlNasser, Bdour", "sap_id": "I751952", "segment": "Corporate", "status": "No Pipe", "score": 22}, {"id": "10251951", "rank": 132, "name": "Al Moammar Information Systems", "owner": "AlSudays, Nuha", "sap_id": "I760848", "segment": "Corporate", "status": "No Pipe", "score": 22}, {"id": "11112120", "rank": 133, "name": "Middle East Paper Company (Mepco)", "owner": "YOUSSEF, Salma", "sap_id": "I351553", "segment": "Corporate", "status": "No Pipe", "score": 22}, {"id": "12861698", "rank": 134, "name": "Kama for Manufacturing Company", "owner": "El Daly, Tarek", "sap_id": "I773795", "segment": "Corporate", "status": "No Pipe", "score": 22}, {"id": "14440765", "rank": 135, "name": "Saudi Ports Authority", "owner": "AlNasser, Bdour", "sap_id": "I751952", "segment": "Corporate", "status": "No Pipe", "score": 22}, {"id": "14569526", "rank": 136, "name": "DIANA HOLDING SA", "owner": "Raguigue, Yassine", "sap_id": "I569753", "segment": "Corporate", "status": "No Pipe", "score": 22}, {"id": "18126074", "rank": 137, "name": "Binquraya Company", "owner": "GHASSAN, Karim", "sap_id": "I566286", "segment": "Corporate", "status": "No Pipe", "score": 22}, {"id": "29237415", "rank": 138, "name": "Midland Oil Company", "owner": "Hussein, Bahaddin", "sap_id": "I568240", "segment": "Corporate", "status": "No Pipe", "score": 22}, {"id": "29840221", "rank": 139, "name": "Oscar Grand Stores", "owner": "YOUSSEF, Salma", "sap_id": "I351553", "segment": "Corporate", "status": "No Pipe", "score": 22}, {"id": "31690091", "rank": 140, "name": "GDC Middle East", "owner": "SALIM, Samar", "sap_id": "I564290", "segment": "Corporate", "status": "No Pipe", "score": 22}, {"id": "50000897", "rank": 141, "name": "Petromin Oils Du", "owner": "Hamoutahra, Hamza", "sap_id": "I748758", "segment": "Corporate", "status": "No Pipe", "score": 22}, {"id": "12946752", "rank": 142, "name": "SAIMA PACKAGING (PRIVATE) LIMITED", "owner": "Sheikh, Hina", "sap_id": "I354196", "segment": "Partner-Driven", "status": "No Pipe", "score": 12}, {"id": "15068655", "rank": 143, "name": "Yunus Textile Mills Ltd", "owner": "Sheikh, Hina", "sap_id": "I354196", "segment": "Partner-Driven", "status": "No Pipe", "score": 12}]}, "sheet2": {"key": "opp_no_assess", "label": "Opportunity - No Assessment", "icon": "clipboard", "customers": [{"id": "165499", "name": "Equate Petrochemical Company", "owner": "ALQINAI, Mohammad", "sap_id": "I588058", "region": "CS MEA North", "initiative": "BW MOVE", "status": "Opportunity"}, {"id": "210775", "name": "Qatar Chemical Company Limited", "owner": "KHAJAVI, Farbod", "sap_id": "I335225", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "956378", "name": "Aluminium Bahrain BSC (ALBA)", "owner": "FARAJ, Rasool", "sap_id": "I517289", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "1092922", "name": "Exolum Corporation SA", "owner": "Lopez Esco, Patricia", "sap_id": "I337747", "region": "CS MEA North", "initiative": "BW MOVE", "status": "Opportunity"}, {"id": "1152689", "name": "Riyadh Cables group company", "owner": "ALRASHIDI, Magid", "sap_id": "I077339", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "1166318", "name": "SONATRACH", "owner": "Mohammedi, Nassima", "sap_id": "I351751", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "1199983", "name": "Controller General of Accounts (CGA)", "owner": "Khan, Haroon", "sap_id": "I344758", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "1237876", "name": "ALMARAI COMPANY", "owner": "FARRAG, Walid", "sap_id": "I074929", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "1245928", "name": "TASNEE", "owner": "Al lahb, Abdulrhman", "sap_id": "I764841", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "2064507", "name": "Itissalat Al Maghrib S.A.", "owner": "Anwer, Mostafa", "sap_id": "I768784", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "2130427", "name": "Yusuf Ahmed Alghanim & Sons Co. WLL", "owner": "ABU RUB, Sarah", "sap_id": "I509562", "region": "CS MEA North", "initiative": "BW MOVE", "status": "Opportunity"}, {"id": "2480584", "name": "Sahara International Petrochemical", "owner": "ALOBAID, Rana", "sap_id": "I584599", "region": "CS MEA North", "initiative": "BW MOVE", "status": "Opportunity"}, {"id": "2498926", "name": "Al Ittefaq Steel Products Co.", "owner": "TOUMEH, Fadi", "sap_id": "I342904", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "3285276", "name": "OCP - SA", "owner": "Ftouh, Ali", "sap_id": "I336614", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "3627620", "name": "LAPROPHAN LABORATOIRE DE PRODUITS", "owner": "Raguigue, Yassine", "sap_id": "I569753", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "3718522", "name": "Methanol Chemicals Company", "owner": "ABDUL HADI, Eyad", "sap_id": "I301607", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "3905044", "name": "ABDULLAH ABUNAYYAN TRADING CORPORATION", "owner": "AlSudays, Nuha", "sap_id": "I760848", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "3931957", "name": "Saudi Arabian Airlines", "owner": "HASAN, Mohammed", "sap_id": "I067872", "region": "CS MEA North", "initiative": "BW MOVE", "status": "Opportunity"}, {"id": "3991631", "name": "Universal Metal Coating Co. Ltd.", "owner": "Alturkistani, Ammar", "sap_id": "I769992", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "4198827", "name": "Electricity and Water Authority", "owner": "FARAJ, Rasool", "sap_id": "I517289", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "4313185", "name": "Islamic Development Bank", "owner": "GHASSAN, Karim", "sap_id": "I566286", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "4361112", "name": "Sahara Petrochemical Company", "owner": "ALOBAID, Rana", "sap_id": "I584599", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "4652437", "name": "Saeed Mohammed Obeid Binzagr Co.", "owner": "MOWAKI, Yasser", "sap_id": "I055733", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "4706421", "name": "Rabigh Refining & Petrochemical Co.", "owner": "ALOBAID, Rana", "sap_id": "I584599", "region": "CS MEA North", "initiative": "BW MOVE", "status": "Opportunity"}, {"id": "4855472", "name": "ADVANCED PETROCHEMICAL COMPANY", "owner": "ABDUL HADI, Eyad", "sap_id": "I301607", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "5224680", "name": "Al Majdouie Group", "owner": "MASHAT, Nour", "sap_id": "I563466", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "5934679", "name": "Oil & Gas", "owner": "Khan, Haroon", "sap_id": "I344758", "region": "CS MEA North", "initiative": "BW MOVE", "status": "Opportunity"}, {"id": "5963756", "name": "MINISTERE DE L", "owner": "EL AIDI, Sanae", "sap_id": "I568453", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "6515385", "name": "Mohammad Yusuf Naghi", "owner": "Alturkistani, Ammar", "sap_id": "I769992", "region": "CS MEA North", "initiative": "BW MOVE", "status": "Opportunity"}, {"id": "6742154", "name": "Ministry of Education", "owner": "ALMASHHOUR, Alaa", "sap_id": "I503315", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "6815560", "name": "Dubai Cable Co. (Private) Limited", "owner": "AZAR, Eddy", "sap_id": "I518681", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "6970368", "name": "King Abdullah University of Science", "owner": "Abid, Hussah", "sap_id": "I770060", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "7090685", "name": "Saudi Central Bank", "owner": "ALRASHEED, Riyad", "sap_id": "I354934", "region": "CS MEA North", "initiative": "BW MOVE", "status": "Opportunity"}, {"id": "7145078", "name": "INWI", "owner": "EL AIDI, Sanae", "sap_id": "I568453", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "7254730", "name": "Saudi Telecom Company", "owner": "ALRASHIDI, Magid", "sap_id": "I077339", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "7346914", "name": "National Petrochemical Industrial", "owner": "ALSHOWAIER, Sarah", "sap_id": "I758047", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "7408881", "name": "Etihad Etisalat Company (Mobily)", "owner": "ALRASHIDI, Magid", "sap_id": "I077339", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "7761832", "name": "Saudi Industrial Development Fund", "owner": "ALRASHEED, Riyad", "sap_id": "I354934", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "7828010", "name": "National Agriculture Development", "owner": "FARRAG, Walid", "sap_id": "I074929", "region": "CS MEA North", "initiative": "BW MOVE", "status": "Opportunity"}, {"id": "7828072", "name": "Qatar Petrochemical Company (QAPCO)", "owner": "KHAJAVI, Farbod", "sap_id": "I335225", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "7836963", "name": "Ministry of Municipal Rural", "owner": "Abid, Hussah", "sap_id": "I770060", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "7866617", "name": "Dubai Refreshment P.J.S.C", "owner": "NABIL, Ali", "sap_id": "I348597", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "7894676", "name": "METRO MARKETS FOR TRADING & DISTRIBUTION", "owner": "HASHEM, Tarek", "sap_id": "I067233", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "8305961", "name": "Technical and Vocational Training Corp.", "owner": "AlNasser, Bdour", "sap_id": "I751952", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "8790073", "name": "Arabian Drilling Company", "owner": "SALIM, Samar", "sap_id": "I564290", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "9074616", "name": "Saudi Aramco Total Refining", "owner": "ALOBAID, Rana", "sap_id": "I584599", "region": "CS MEA North", "initiative": "BW MOVE", "status": "Opportunity"}, {"id": "9222954", "name": "King Abdullah Petroleum Studies", "owner": "ALMASHHOUR, Alaa", "sap_id": "I503315", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "9255307", "name": "The Egyptian General Petroleum", "owner": "SHALABY, Nada", "sap_id": "I535452", "region": "CS MEA North", "initiative": "BW MOVE", "status": "Opportunity"}, {"id": "9376243", "name": "Wasl LLC", "owner": "Khattab, Soliman", "sap_id": "I516082", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "9951007", "name": "African Export Import Bank", "owner": "HASHEM, Tarek", "sap_id": "I067233", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "10113416", "name": "Saudi Company for Hardware", "owner": "FARRAG, Walid", "sap_id": "I074929", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "10220956", "name": "Al-Kifah Holding Company", "owner": "HASAN, Mohammed", "sap_id": "I067872", "region": "CS MEA North", "initiative": "BW MOVE", "status": "Opportunity"}, {"id": "10250550", "name": "ARABIAN GULF FACTORIES FOR PLASTIC AND", "owner": "AL RASHIDI, Manal", "sap_id": "I341111", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "10251951", "name": "Al Moammar Information Systems", "owner": "AlSudays, Nuha", "sap_id": "I760848", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "10252806", "name": "AL-HASSAN GHASI IBRAHIM SHAKER CO.", "owner": "MASHAT, Nour", "sap_id": "I563466", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "10347738", "name": "Saudi Aramco Base Oil Company - Luberef", "owner": "SHAMMASI, Ahmed", "sap_id": "I062050", "region": "CS MEA North", "initiative": "BW MOVE", "status": "Opportunity"}, {"id": "10392996", "name": "Abdulhadi Abdullah Al Qahtani Sons", "owner": "ALRASHIDI, Magid", "sap_id": "I077339", "region": "CS MEA North", "initiative": "BW MOVE", "status": "Opportunity"}, {"id": "10393073", "name": "Basamh Trading and Industries Group", "owner": "MOWAKI, Yasser", "sap_id": "I055733", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "10393931", "name": "National Petroleum Services Co.", "owner": "ALQINAI, Mohammad", "sap_id": "I588058", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "10394352", "name": "E A Juffali & Brothers", "owner": "MASHAT, Nour", "sap_id": "I563466", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "10394381", "name": "Herfy Food Services Co.", "owner": "ALENAZI, Majd", "sap_id": "I760305", "region": "CS MEA North", "initiative": "BW MOVE", "status": "Opportunity"}, {"id": "10394521", "name": "Industrialization & Energy Service Co.", "owner": "SALIM, Samar", "sap_id": "I564290", "region": "CS MEA North", "initiative": "BW MOVE", "status": "Opportunity"}, {"id": "10395242", "name": "Saudi Water Authority", "owner": "Al lahb, Abdulrhman", "sap_id": "I764841", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "10395296", "name": "Catrion Catering Holding Company", "owner": "HASAN, Mohammed", "sap_id": "I067872", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "10395401", "name": "Tas'helat Marketing Company", "owner": "Huybrechts, Wim", "sap_id": "I024403", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "10990217", "name": "Tapal Tea (Pvt)", "owner": "Farooqi, Ijlal", "sap_id": "I342177", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "11074623", "name": "Ministry of Defence (MODA)", "owner": "Alshaikh, Abdullah", "sap_id": "I777586", "region": "CS MEA North", "initiative": "BW MOVE", "status": "Opportunity"}, {"id": "11112088", "name": "KSU King Saud University", "owner": "Abid, Hussah", "sap_id": "I770060", "region": "CS MEA North", "initiative": "BW MOVE", "status": "Opportunity"}, {"id": "11112120", "name": "Middle East Paper Company (Mepco)", "owner": "YOUSSEF, Salma", "sap_id": "I351553", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "11159988", "name": "Fauji Foundation", "owner": "ADEEL, Muhammad", "sap_id": "I350861", "region": "CS MEA North", "initiative": "BW MOVE", "status": "Opportunity"}, {"id": "11193418", "name": "KAMA For Coating and Manufacturing", "owner": "El Daly, Tarek", "sap_id": "I773795", "region": "CS MEA North", "initiative": "BW MOVE", "status": "Opportunity"}, {"id": "11526978", "name": "SOLB STEEL CO.", "owner": "ZAHID, Fahad", "sap_id": "I344761", "region": "CS MEA North", "initiative": "BW MOVE", "status": "Opportunity"}, {"id": "11605365", "name": "Al Mansour Automotive Company", "owner": "HASHEM, Tarek", "sap_id": "I067233", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "11960979", "name": "SIFCA", "owner": "Ftouh, Ali", "sap_id": "I336614", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "12050500", "name": "SADAFCO", "owner": "FARRAG, Walid", "sap_id": "I074929", "region": "CS MEA North", "initiative": "BW MOVE", "status": "Opportunity"}, {"id": "12592907", "name": "JAL International Ltd", "owner": "BANAT, Emad", "sap_id": "I079778", "region": "CS MEA North", "initiative": "BW MOVE", "status": "Opportunity"}, {"id": "12597963", "name": "Elm Company", "owner": "Al lahb, Abdulrhman", "sap_id": "I764841", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "12861698", "name": "Kama for Manufacturing Company", "owner": "El Daly, Tarek", "sap_id": "I773795", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "12886433", "name": "AL WATANIA FOR INDUSTRIES LTD", "owner": "ALSHOWAIER, Sarah", "sap_id": "I758047", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "12946752", "name": "SAIMA PACKAGING (PRIVATE) LIMITED", "owner": "Sheikh, Hina", "sap_id": "I354196", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "13141221", "name": "Takween Advanced Industries", "owner": "AL RASHIDI, Manal", "sap_id": "I341111", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "13527959", "name": "Al-Dawaa Medical Services Co. JSL", "owner": "Al lahb, Abdulrhman", "sap_id": "I764841", "region": "CS MEA North", "initiative": "BW MOVE", "status": "Opportunity"}, {"id": "13730531", "name": "Pharma Overseas", "owner": "KAMEL, Maha", "sap_id": "I584438", "region": "CS MEA North", "initiative": "BW MOVE", "status": "Opportunity"}, {"id": "14188182", "name": "Edita Food Industries", "owner": "HASHEM, Tarek", "sap_id": "I067233", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "14288867", "name": "AL KAMAL IMPORT OFFICE COMPANY LIMITED", "owner": "MASHAT, Nour", "sap_id": "I563466", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "14440765", "name": "Saudi Ports Authority", "owner": "AlNasser, Bdour", "sap_id": "I751952", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "14533420", "name": "Tatweer Education Holding Company", "owner": "ALMASHHOUR, Alaa", "sap_id": "I503315", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "14569526", "name": "DIANA HOLDING SA", "owner": "Raguigue, Yassine", "sap_id": "I569753", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "14659587", "name": "Samnan Trading And Maintenance Co", "owner": "ALAMIRI, Houthaifa", "sap_id": "I318232", "region": "CS MEA North", "initiative": "BW MOVE", "status": "Opportunity"}, {"id": "14777749", "name": "OFFICE NATIONAL DE", "owner": "EL AIDI, Sanae", "sap_id": "I568453", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "14985343", "name": "Berain Company", "owner": "SHALABI, Samara", "sap_id": "I585081", "region": "CS MEA North", "initiative": "BW MOVE", "status": "Opportunity"}, {"id": "15068603", "name": "International Textile Limited", "owner": "SUHAIL, Adeel", "sap_id": "I353260", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "15068655", "name": "Yunus Textile Mills Ltd", "owner": "Sheikh, Hina", "sap_id": "I354196", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "15836821", "name": "Sadara Chemical Company", "owner": "ALOBAID, Rana", "sap_id": "I584599", "region": "CS MEA North", "initiative": "BW MOVE", "status": "Opportunity"}, {"id": "15928862", "name": "Saudi Aramco Jubail Refinery", "owner": "SHAMMASI, Ahmed", "sap_id": "I062050", "region": "CS MEA North", "initiative": "BW MOVE", "status": "Opportunity"}, {"id": "18126074", "name": "Binquraya Company", "owner": "GHASSAN, Karim", "sap_id": "I566286", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "18126373", "name": "Saudi Real Estate", "owner": "TOUMEH, Fadi", "sap_id": "I342904", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "18562794", "name": "Global Investment company", "owner": "SHALABI, Samara", "sap_id": "I585081", "region": "CS MEA North", "initiative": "BW MOVE", "status": "Opportunity"}, {"id": "18860615", "name": "Caisse Nationale d'Assurance Maladie", "owner": "Kwenda, Aristide", "sap_id": "I058894", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "20793505", "name": "Johns Hopkins Aramco Healthcare Company", "owner": "Huybrechts, Wim", "sap_id": "I024403", "region": "CS MEA North", "initiative": "BW MOVE", "status": "Opportunity"}, {"id": "21187773", "name": "Foulath Holding BSC (Closed)", "owner": "FARAJ, Rasool", "sap_id": "I517289", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "21444742", "name": "National Gas and Industrialization Co.", "owner": "MASHAT, Nour", "sap_id": "I563466", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "21770684", "name": "Royal Commission for Riyadh City", "owner": "ALSHOWAIER, Sarah", "sap_id": "I758047", "region": "CS MEA North", "initiative": "BW MOVE", "status": "Opportunity"}, {"id": "23911825", "name": "Geidea", "owner": "ALSHOWAIER, Sarah", "sap_id": "I758047", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "24568653", "name": "Al Mansour International Distribution", "owner": "HASHEM, Tarek", "sap_id": "I067233", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "26041486", "name": "Saudi Arabian Football Federation", "owner": "ALBAWARDI, Abdulrahman", "sap_id": "I527139", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "27118822", "name": "Milling Company 4", "owner": "Alturkistani, Ammar", "sap_id": "I769992", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "27491048", "name": "The Royal Commission of Al-Ula", "owner": "ALRASHIDI, Magid", "sap_id": "I077339", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "28221261", "name": "Arabian Mills", "owner": "Salah, Khalid", "sap_id": "I072646", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "29080333", "name": "Saudi Technology and Security", "owner": "ALBAWARDI, Abdulrahman", "sap_id": "I527139", "region": "CS MEA North", "initiative": "BW MOVE", "status": "Opportunity"}, {"id": "29237415", "name": "Midland Oil Company", "owner": "Hussein, Bahaddin", "sap_id": "I568240", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "29840221", "name": "Oscar Grand Stores", "owner": "YOUSSEF, Salma", "sap_id": "I351553", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "30000582", "name": "Novatex Limited", "owner": "Farooqi, Ijlal", "sap_id": "I342177", "region": "CS MEA North", "initiative": "BW MOVE", "status": "Opportunity"}, {"id": "30164893", "name": "Basra Oil Company", "owner": "AL-AJWAD, Mahdi", "sap_id": "I555201", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "31514227", "name": "Saudi Irrigation Organization", "owner": "ALBAWARDI, Abdulrahman", "sap_id": "I527139", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "31690091", "name": "GDC Middle East", "owner": "SALIM, Samar", "sap_id": "I564290", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "35298750", "name": "Diriyah Company", "owner": "ALSHOWAIER, Sarah", "sap_id": "I758047", "region": "CS MEA North", "initiative": "BW MOVE", "status": "Opportunity"}, {"id": "37644444", "name": "SAUDI AIRLINES CARGO COMPANY", "owner": "BANAT, Emad", "sap_id": "I079778", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "50000897", "name": "Petromin Oils Du", "owner": "Hamoutahra, Hamza", "sap_id": "I748758", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "50010827", "name": "Madinat AlDawaa Co.", "owner": "Al lahb, Abdulrhman", "sap_id": "I764841", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "50034672", "name": "Kuwait Integrated Petroleum Industries", "owner": "ALQINAI, Mohammad", "sap_id": "I588058", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "50061537", "name": "NEOM Company", "owner": "HASAN, Mohammed", "sap_id": "I067872", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "50070116", "name": "Saudi Arabian", "owner": "Alshaikh, Abdullah", "sap_id": "I777586", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "50078095", "name": "Qiddiya Investment Company", "owner": "Alsobaie, Saud", "sap_id": "I347181", "region": "CS MEA North", "initiative": "BW MOVE", "status": "Opportunity"}, {"id": "50078633", "name": "Red Sea Global Company", "owner": "TOUMEH, Fadi", "sap_id": "I342904", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "50084999", "name": "Saudi Entertainment Ventures", "owner": "Alsobaie, Saud", "sap_id": "I347181", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "50085227", "name": "ICUBE", "owner": "Fourgs, Martin", "sap_id": "I583097", "region": "CS MEA North", "initiative": "BW MOVE", "status": "Opportunity"}, {"id": "50096705", "name": "Chemical Industries Holding Company", "owner": "Yakoub, Bergitte", "sap_id": "I349722", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "50114172", "name": "SADV", "owner": "Ftouh, Ali", "sap_id": "I336614", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "50123933", "name": "Gen. Authority for Military Industries", "owner": "ABUABAT, Saad", "sap_id": "I547834", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "50210547", "name": "CITRA", "owner": "Sumaira, Saad", "sap_id": "I765537", "region": "CS MEA North", "initiative": "BW MOVE", "status": "Opportunity"}, {"id": "50284291", "name": "The Water Transmission and Technologies", "owner": "ABDUL HADI, Eyad", "sap_id": "I301607", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}, {"id": "50399977", "name": "Arma Soap and", "owner": "El Daly, Tarek", "sap_id": "I773795", "region": "CS MEA North", "initiative": "BW MOVE", "status": "Opportunity"}, {"id": "50775499", "name": "Basra Governorate Diwan", "owner": "AL-AJWAD, Mahdi", "sap_id": "I555201", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}]}, "sheet3": {"key": "cust_run", "label": "Customers - Run Assessment", "icon": "check-circle", "customers": [{"id": "178485", "name": "Saudi Arabian Oil", "owner": "Huybrechts, Wim", "sap_id": "I024403", "region": "CS MEA North", "initiative": "BW MOVE", "status": "Opportunity"}, {"id": "2952710", "name": "El Araby Company for Trading &", "owner": "HASHEM, Tarek", "sap_id": "I067233", "region": "CS MEA North", "initiative": "BW MOVE", "status": "Opportunity"}, {"id": "3134486", "name": "VIDRALA, S.A.", "owner": "Salcedo Urbina, Neria", "sap_id": "I508281", "region": "CS MEA North", "initiative": "BW MOVE", "status": "Opportunity"}, {"id": "4172427", "name": "Saudi Electricity Company (SEC)", "owner": "Aljeshi, Ahmed", "sap_id": "I771474", "region": "CS MEA North", "initiative": "BW MOVE", "status": "Opportunity"}, {"id": "4313183", "name": "Talaat Moustafa Group", "owner": "Youssef, Ahmed", "sap_id": "I748388", "region": "CS MEA North", "initiative": "BW MOVE", "status": "Opportunity"}, {"id": "4573374", "name": "Ministry of Investment of Saudi Arabia", "owner": "ALMASHHOUR, Alaa", "sap_id": "I503315", "region": "CS MEA North", "initiative": "BW MOVE", "status": "Opportunity"}, {"id": "6626124", "name": "Abu Dhabi National Oil Company", "owner": "ALKHATIB, Faisal", "sap_id": "I336355", "region": "CS MEA North", "initiative": "BW MOVE", "status": "Opportunity"}, {"id": "7322175", "name": "alfanar", "owner": "HASAN, Mohammed", "sap_id": "I067872", "region": "CS MEA North", "initiative": "BW MOVE", "status": "Opportunity"}, {"id": "12697879", "name": "Yanbu Aramco Sinopec Refining", "owner": "SHAMMASI, Ahmed", "sap_id": "I062050", "region": "CS MEA North", "initiative": "BW MOVE", "status": "No Pipe"}]}, "sheet4": {"key": "rise_deals", "label": "RISE Deals", "icon": "trending-up", "customers": [{"id": "0011960979", "num": 1, "name": "SIFCA", "owner": "Ftouh, Ali", "sap_id": "I336614", "expiry": "2027-07-31", "total_lines": 42, "acv": "Restricted"}, {"id": "0010347738", "num": 2, "name": "Saudi Aramco Base Oil Company \u2013 Luberef", "owner": "SHAMMASI, Ahmed", "sap_id": "I062050", "expiry": "2027-01-31", "total_lines": 45, "acv": "Restricted"}, {"id": "0021444742", "num": 3, "name": "National Gas and Industrialization Co.", "owner": "MASHAT, Nour", "sap_id": "I563466", "expiry": "2028-01-14", "total_lines": 43, "acv": "Restricted"}, {"id": "0024568653", "num": 4, "name": "Al Mansour International Distribution", "owner": "HASHEM, Tarek", "sap_id": "I067233", "expiry": "2028-12-29", "total_lines": 37, "acv": "Restricted"}, {"id": "0011159988", "num": 5, "name": "Fauji Foundation", "owner": "ADEEL, Muhammad", "sap_id": "I350861", "expiry": "2029-07-31", "total_lines": 47, "acv": "Restricted"}, {"id": "0003931957", "num": 6, "name": "Saudi Arabian Airlines Corporation", "owner": "HASAN, Mohammed", "sap_id": "I067872", "expiry": "2028-12-30", "total_lines": 50, "acv": "Restricted"}, {"id": "0015836821", "num": 7, "name": "Sadara Chemical Company", "owner": "ALOBAID, Rana", "sap_id": "I584599", "expiry": "2032-08-31", "total_lines": 48, "acv": "Restricted"}, {"id": "0050061537", "num": 8, "name": "NEOM Company", "owner": "HASAN, Mohammed", "sap_id": "I067872", "expiry": "2026-12-31", "total_lines": 52, "acv": "Restricted"}, {"id": "0010392996", "num": 9, "name": "Abdulhadi Abdullah Al Qahtani Sons", "owner": "ALRASHIDI, Magid", "sap_id": "I077339", "expiry": "2029-12-31", "total_lines": 34, "acv": "Restricted"}, {"id": "0014288867", "num": 10, "name": "AL KAMAL IMPORT OFFICE COMPANY LIMITED", "owner": "MASHAT, Nour", "sap_id": "I563466", "expiry": "2028-02-29", "total_lines": 21, "acv": "Restricted"}, {"id": "0012697879", "num": 11, "name": "Yanbu Aramco Sinopec Refining", "owner": "SHAMMASI, Ahmed", "sap_id": "I062050", "expiry": "2028-05-14", "total_lines": 32, "acv": "Restricted"}, {"id": "0015928862", "num": 12, "name": "Saudi Aramco Jubail Refinery", "owner": "SHAMMASI, Ahmed", "sap_id": "I062050", "expiry": "2029-12-31", "total_lines": 50, "acv": "Restricted"}, {"id": "0014188182", "num": 13, "name": "Edita Food Industries", "owner": "HASHEM, Tarek", "sap_id": "I067233", "expiry": "2030-03-30", "total_lines": 35, "acv": "Restricted"}, {"id": "0050078095", "num": 14, "name": "Qiddiya Investment Company", "owner": "Alsobaie, Saud", "sap_id": "I347181", "expiry": "2030-02-10", "total_lines": 48, "acv": "Restricted"}, {"id": "0014533420", "num": 15, "name": "Tatweer Education Holding Company", "owner": "ALMASHHOUR, Alaa", "sap_id": "I503315", "expiry": "2030-03-30", "total_lines": 49, "acv": "Restricted"}, {"id": "0050284291", "num": 16, "name": "Water Transmission Company", "owner": "ABDUL HADI, Eyad", "sap_id": "I301607", "expiry": "2027-09-29", "total_lines": 40, "acv": "Restricted"}, {"id": "0030000582", "num": 17, "name": "Novatex Limited", "owner": "Farooqi, Ijlal", "sap_id": "I342177", "expiry": "2030-03-30", "total_lines": 33, "acv": "Restricted"}, {"id": "0009074616", "num": 18, "name": "Saudi Aramco Total Refining", "owner": "ALOBAID, Rana", "sap_id": "I584599", "expiry": "2030-12-31", "total_lines": 41, "acv": "Restricted"}, {"id": "0011526978", "num": 19, "name": "Solb Steel Company Factory", "owner": "ZAHID, Fahad", "sap_id": "I344761", "expiry": "2028-09-27", "total_lines": 30, "acv": "Restricted"}, {"id": "0030164893", "num": 20, "name": "Basra Oil Company", "owner": "AL-AJWAD, Mahdi", "sap_id": "I555201", "expiry": "2027-08-31", "total_lines": 30, "acv": "Restricted"}, {"id": "0010990217", "num": 21, "name": "Tapal Tea (Pvt) Limited", "owner": "Farooqi, Ijlal", "sap_id": "I342177", "expiry": "2028-12-30", "total_lines": 24, "acv": "Restricted"}, {"id": "0013730531", "num": 22, "name": "Pharma Overseas Trading and Distribution", "owner": "KAMEL, Maha", "sap_id": "I584438", "expiry": "2028-03-29", "total_lines": 34, "acv": "Restricted"}, {"id": "0014569526", "num": 23, "name": "DIANA HOLDING SA", "owner": "Raguigue, Yassine", "sap_id": "I569753", "expiry": "2027-01-02", "total_lines": 14, "acv": "Restricted"}, {"id": "0027491048", "num": 24, "name": "The Royal Commission of Al-Ula", "owner": "ALRASHIDI, Magid", "sap_id": "I077339", "expiry": "2027-05-30", "total_lines": 30, "acv": "Restricted"}, {"id": "0010394521", "num": 25, "name": "Industrialization & Energy Service", "owner": "SALIM, Samar", "sap_id": "I564290", "expiry": "2027-01-31", "total_lines": 28, "acv": "Restricted"}, {"id": "0035298750", "num": 26, "name": "Diriyah Company", "owner": "ALSHOWAIER, Sarah", "sap_id": "I758047", "expiry": "2028-10-31", "total_lines": 34, "acv": "Restricted"}, {"id": "0003905044", "num": 27, "name": "ABDULLAH ABUNAYYAN TRADING CORPORATION", "owner": "AlSudays, Nuha", "sap_id": "I760848", "expiry": "2030-02-28", "total_lines": 11, "acv": "Restricted"}, {"id": "0010252806", "num": 28, "name": "AL-HASSAN GHASI IBRAHIM SHAKER CO.", "owner": "MASHAT, Nour", "sap_id": "I563466", "expiry": "2029-02-28", "total_lines": 10, "acv": "Restricted"}, {"id": "0015068603", "num": 29, "name": "International Textile Limited", "owner": "SUHAIL, Adeel", "sap_id": "I353260", "expiry": "2028-03-30", "total_lines": 6, "acv": "Restricted"}, {"id": "0050078633", "num": 30, "name": "Red Sea Global Company", "owner": "TOUMEH, Fadi", "sap_id": "I342904", "expiry": "2026-10-31", "total_lines": 49, "acv": "Restricted"}, {"id": "0012050500", "num": 31, "name": "SADAFCO", "owner": "FARRAG, Walid", "sap_id": "I074929", "expiry": "2028-06-29", "total_lines": 12, "acv": "Restricted"}, {"id": "0010395296", "num": 32, "name": "Catrion Catering Holding Company", "owner": "HASAN, Mohammed", "sap_id": "I067872", "expiry": "2028-04-30", "total_lines": 36, "acv": "Restricted"}, {"id": "0029080333", "num": 33, "name": "Saudi Technology and Security", "owner": "ALBAWARDI, Abdulrahman", "sap_id": "I527139", "expiry": "2027-02-28", "total_lines": 45, "acv": "Restricted"}, {"id": "0013141221", "num": 34, "name": "Takween Advanced Industries", "owner": "AL RASHIDI, Manal", "sap_id": "I341111", "expiry": "2029-03-30", "total_lines": 17, "acv": "Restricted"}, {"id": "0050399977", "num": 35, "name": "Arma Soap and Chemicals", "owner": "El Daly, Tarek", "sap_id": "I773795", "expiry": "2028-02-29", "total_lines": 18, "acv": "Restricted"}, {"id": "0011112120", "num": 36, "name": "Middle East Paper Company (Mepco)", "owner": "YOUSSEF, Salma", "sap_id": "I351553", "expiry": "2030-03-30", "total_lines": 10, "acv": "Restricted"}, {"id": "0027118822", "num": 37, "name": "Milling Company 4", "owner": "Alturkistani, Ammar", "sap_id": "I769992", "expiry": "2028-08-17", "total_lines": 13, "acv": "Restricted"}, {"id": "0010220956", "num": 38, "name": "Al-Kifah Holding Company", "owner": "HASAN, Mohammed", "sap_id": "I067872", "expiry": "2031-09-29", "total_lines": 8, "acv": "Restricted"}, {"id": "0014985343", "num": 39, "name": "Berain Company", "owner": "SHALABI, Samara", "sap_id": "I585081", "expiry": "2032-03-30", "total_lines": 7, "acv": "Restricted"}, {"id": "0026041486", "num": 40, "name": "Saudi Arabian Football Federation", "owner": "ALBAWARDI, Abdulrahman", "sap_id": "I527139", "expiry": "2026-12-31", "total_lines": 10, "acv": "Restricted"}, {"id": "0018860615", "num": 41, "name": "Caisse Nationale d'Assurance Maladie", "owner": "Kwenda, Aristide", "sap_id": "I058894", "expiry": "2028-06-29", "total_lines": 10, "acv": "Restricted"}, {"id": "0028221261", "num": 42, "name": "Arabian Mills For Food Products Company", "owner": "Salah, Khalid", "sap_id": "I072646", "expiry": "2028-08-31", "total_lines": 6, "acv": "Restricted"}, {"id": "0012861698", "num": 43, "name": "Kama for Manufacturing Company", "owner": "El Daly, Tarek", "sap_id": "I773795", "expiry": "2026-10-31", "total_lines": 6, "acv": "Restricted"}, {"id": "0050000897", "num": 44, "name": "Petromin Oils Du Maroc", "owner": "Hamoutahra, Hamza", "sap_id": "I748758", "expiry": "2030-03-30", "total_lines": 3, "acv": "Restricted"}, {"id": "0021187773", "num": 45, "name": "Foulath Holding BSC (Closed)", "owner": "FARAJ, Rasool", "sap_id": "I517289", "expiry": "2030-12-30", "total_lines": 22, "acv": "Restricted"}, {"id": "0020793505", "num": 46, "name": "Johns Hopkins Aramco Healthcare Company", "owner": "Huybrechts, Wim", "sap_id": "I024403", "expiry": "2027-03-06", "total_lines": 29, "acv": "Restricted"}, {"id": "0010395401", "num": 47, "name": "Tas'helat Marketing Company", "owner": "Huybrechts, Wim", "sap_id": "I024403", "expiry": "2028-12-31", "total_lines": 18, "acv": "Restricted"}, {"id": "0003991631", "num": 48, "name": "Universal Metal Coating Co. Ltd.", "owner": "Alturkistani, Ammar", "sap_id": "I769992", "expiry": "2029-12-14", "total_lines": 11, "acv": "Restricted"}, {"id": "0021770684", "num": 49, "name": "Royal Commission for Riyadh City", "owner": "ALSHOWAIER, Sarah", "sap_id": "I758047", "expiry": "2028-10-31", "total_lines": 18, "acv": "Restricted"}, {"id": "0050010827", "num": 50, "name": "Madinat AlDawaa Co.", "owner": "Al lahb, Abdulrhman", "sap_id": "I764841", "expiry": "2031-02-28", "total_lines": 11, "acv": "Restricted"}, {"id": "0012592907", "num": 51, "name": "JAL International Ltd", "owner": "BANAT, Emad", "sap_id": "I079778", "expiry": "2029-12-30", "total_lines": 16, "acv": "Restricted"}, {"id": "0010394381", "num": 52, "name": "Herfy Food Services Co.", "owner": "ALENAZI, Majd", "sap_id": "I760305", "expiry": "2030-03-30", "total_lines": 11, "acv": "Restricted"}, {"id": "0023911825", "num": 53, "name": "Geidea", "owner": "ALSHOWAIER, Sarah", "sap_id": "I758047", "expiry": "2026-11-04", "total_lines": 19, "acv": "Restricted"}, {"id": "0050123933", "num": 54, "name": "Gen. Authority for Military Industries", "owner": "ABUABAT, Saad", "sap_id": "I547834", "expiry": "2027-12-08", "total_lines": 15, "acv": "Restricted"}, {"id": "0010250550", "num": 55, "name": "ARABIAN GULF FACTORIES FOR PLASTIC AND", "owner": "AL RASHIDI, Manal", "sap_id": "I341111", "expiry": "2028-09-29", "total_lines": 10, "acv": "Restricted"}, {"id": "0014659587", "num": 56, "name": "Samnan Trading And Maintenance Co", "owner": "ALAMIRI, Houthaifa", "sap_id": "I318232", "expiry": "2029-12-30", "total_lines": 8, "acv": "Restricted"}, {"id": "0018562794", "num": 57, "name": "Global Investment company", "owner": "SHALABI, Samara", "sap_id": "I585081", "expiry": "2029-12-30", "total_lines": 10, "acv": "Restricted"}, {"id": "0050070116", "num": 58, "name": "Saudi Arabian Military Industries", "owner": "Alshaikh, Abdullah", "sap_id": "I777586", "expiry": "2026-11-03", "total_lines": 16, "acv": "Restricted"}, {"id": "0050085227", "num": 59, "name": "ICUBE", "owner": "Fourgs, Martin", "sap_id": "I583097", "expiry": "2032-03-30", "total_lines": 13, "acv": "Restricted"}, {"id": "0018126074", "num": 60, "name": "Binquraya Company", "owner": "GHASSAN, Karim", "sap_id": "I566286", "expiry": "2031-04-29", "total_lines": 9, "acv": "Restricted"}, {"id": "0010393931", "num": 61, "name": "National Petroleum Services Co.", "owner": "ALQINAI, Mohammad", "sap_id": "I588058", "expiry": "2028-09-29", "total_lines": 12, "acv": "Restricted"}, {"id": "0011193418", "num": 62, "name": "KAMA For Coating and Manufacturing", "owner": "El Daly, Tarek", "sap_id": "I773795", "expiry": "2031-12-30", "total_lines": 8, "acv": "Restricted"}]}};
+
+const SHEETS = [
+  { key:'sheet1', label:'Ranked — No BDC', 
+     titleFull:'BDC BW Move — MEA North | 143 Accounts Ranked | Account Owners from ONE360 DS-HRY | Nov 2026',
+     cols: [
+       {h:'Rank', f: r=>r.rank, w:'60px'},
+       {h:'Account Name', f: r=>`<span class="td-name">${r.name}</span>`, w:'200px'},
+       {h:'Account Owner', f: r=>`<span class="td-owner">${r.owner}</span>`, w:'170px'},
+       {h:'SAP ID', f: r=>r.sap_id||'—', w:'90px'},
+       {h:'Segment', f: r=>r.segment||'—', w:'100px'},
+       {h:'BDC Status', f: r=>statusPill(r.status), w:'110px'},
+       {h:'Score', f: r=>r.score, w:'60px'},
+     ]
+  },
+  { key:'sheet2', label:'Opportunity — No Assessment',
+     titleFull:'BDC BW Move — Cust No Assessment | MEA North | Account Owners from ONE360 DS-HRY | Nov 2026',
+     cols: [
+       {h:'Account Name', f: r=>`<span class="td-name">${r.name}</span>`, w:'220px'},
+       {h:'Account Owner', f: r=>`<span class="td-owner">${r.owner}</span>`, w:'170px'},
+       {h:'SAP ID', f: r=>r.sap_id||'—', w:'90px'},
+       {h:'Region', f: r=>r.region||'—', w:'130px'},
+       {h:'Initiative', f: r=>r.initiative||'—', w:'100px'},
+       {h:'BDC Status', f: r=>statusPill(r.status), w:'110px'},
+     ]
+  },
+  { key:'sheet3', label:'Customers — Run Assessment',
+     titleFull:'BDC BW Move — Cust Run Assessment | MEA North | Account Owners from ONE360 DS-HRY | Nov 2026',
+     cols: [
+       {h:'Account Name', f: r=>`<span class="td-name">${r.name}</span>`, w:'220px'},
+       {h:'Account Owner', f: r=>`<span class="td-owner">${r.owner}</span>`, w:'170px'},
+       {h:'SAP ID', f: r=>r.sap_id||'—', w:'90px'},
+       {h:'Region', f: r=>r.region||'—', w:'130px'},
+       {h:'Initiative', f: r=>r.initiative||'—', w:'100px'},
+       {h:'BDC Status', f: r=>statusPill(r.status), w:'110px'},
+     ]
+  },
+  { key:'sheet4', label:'RISE Deals',
+     titleFull:'RISE with SAP — Deal Breakdown with Account Owners | MEA North | 62 Customers',
+     cols: [
+       {h:'#', f: r=>r.num, w:'50px'},
+       {h:'Customer Name', f: r=>`<span class="td-name">${r.name}</span>`, w:'230px'},
+       {h:'Account Owner', f: r=>`<span class="td-owner">${r.owner}</span>`, w:'170px'},
+       {h:'SAP ID', f: r=>r.sap_id||'—', w:'90px'},
+       {h:'RISE Expiry', f: r=>r.expiry||'—', w:'110px'},
+       {h:'Total Lines', f: r=>r.total_lines||'—', w:'90px'},
+     ]
+  },
+];
+
+const ACTIVITIES = [
+  { key:'contact_ae', label:'Contact with Account Executive' },
+  { key:'deliver_demo', label:'Deliver Customer Demo' },
+  { key:'agree_activities', label:'Agree on List of Activities' },
+];
+const PROGRESS_OPTIONS = ['Not Started','In Progress','Completed'];
+const PAGE_SIZE = 30;
+
+// ================================================================
+// FIREBASE INITIALIZATION
+// ================================================================
+const IS_FIREBASE    = !Object.values(FIREBASE_CONFIG).some(v => typeof v === 'string' && v.startsWith('YOUR_'));
+let db               = null;
+let firebaseConnected = false;
+const dbCache        = {};    // { sheetKey: { custId: { field: val, ts, updatedBy } } }
+let isTyping         = false; // prevent table re-render while user types in a textarea
+
+function loadLocalStorageIntoCache() {
+  SHEETS.forEach(sheet => {
+    dbCache[sheet.key] = {};
+    APP_DATA[sheet.key].customers.forEach(c => {
+      const cdata = {};
+      ACTIVITIES.forEach(act => {
+        const v = localStorage.getItem(`bdc_tracker_${sheet.key}_${c.id}_${act.key}`);
+        if (v) cdata[act.key] = v;
+      });
+      const notes = localStorage.getItem(`bdc_tracker_${sheet.key}_${c.id}_notes`);
+      if (notes) cdata.notes = notes;
+      const ts = localStorage.getItem(`bdc_tracker_${sheet.key}_${c.id}_ts`);
+      if (ts) cdata.ts = ts;
+      if (Object.keys(cdata).length) dbCache[sheet.key][c.id] = cdata;
+    });
+  });
+}
+
+if (IS_FIREBASE) {
+  try {
+    firebase.initializeApp(FIREBASE_CONFIG);
+    db = firebase.database();
+
+    // Monitor online/offline
+    db.ref('.info/connected').on('value', snap => {
+      firebaseConnected = !!snap.val();
+      updateConnectionUI();
+    });
+
+    // Real-time listener — receive changes from all team members live
+    db.ref('bdc_tracker').on('value', snap => {
+      const data = snap.val() || {};
+      SHEETS.forEach(sheet => { dbCache[sheet.key] = data[sheet.key] || {}; });
+      if (!isTyping) refreshCurrentView();
+    }, err => console.error('Firebase read error:', err));
+
+  } catch(e) {
+    console.error('Firebase init error:', e);
+    loadLocalStorageIntoCache();
+    showSetupBanner();
+  }
+} else {
+  loadLocalStorageIntoCache();
+  showSetupBanner();
+  updateConnectionUI();
+}
+
+function showSetupBanner() {
+  const b = document.getElementById('setupBanner');
+  if (b) b.style.display = 'flex';
+}
+
+// ================================================================
+// USER MANAGEMENT
+// ================================================================
+let currentUser = localStorage.getItem('bdc_user_name') || '';
+
+function promptUserName(forceShow) {
+  if (!forceShow && currentUser) { updateUserUI(); return; }
+  const modal = document.getElementById('userModal');
+  const inp   = document.getElementById('userNameInput');
+  const save  = document.getElementById('userNameSave');
+  modal.style.display = 'flex';
+  if (currentUser) inp.value = currentUser;
+  setTimeout(() => inp.focus(), 60);
+
+  function doSave() {
+    const name = inp.value.trim();
+    if (!name) { inp.style.borderColor = '#dc3545'; return; }
+    currentUser = name;
+    localStorage.setItem('bdc_user_name', name);
+    modal.style.display = 'none';
+    updateUserUI();
+  }
+  save.onclick  = doSave;
+  inp.onkeydown = e => { if (e.key === 'Enter') doSave(); };
+}
+
+function updateUserUI() {
+  const display  = document.getElementById('userNameDisplay');
+  const avatar   = document.getElementById('userAvatar');
+  const initials = currentUser
+    ? currentUser.split(' ').map(w => w[0]).join('').substring(0, 2).toUpperCase()
+    : '?';
+  if (display) display.textContent = currentUser || 'Set name';
+  if (avatar)  avatar.textContent  = initials;
+}
+
+function updateConnectionUI() {
+  const dot  = document.getElementById('connDot');
+  const text = document.getElementById('connText');
+  if (!dot || !text) return;
+  if (!IS_FIREBASE)       { dot.className = 'conn-dot local';        text.textContent = 'Local only'; }
+  else if (firebaseConnected) { dot.className = 'conn-dot connected'; text.textContent = 'Live sync \u2714'; }
+  else                    { dot.className = 'conn-dot';               text.textContent = 'Connecting\u2026'; }
+}
+
+function refreshCurrentView() {
+  const btn = document.querySelector('.tab-btn.active');
+  if (!btn) return;
+  const tab = btn.dataset.tab;
+  if (tab === 'dashboard') renderDashboard();
+  else { const sheet = SHEETS.find(s => s.key === tab); if (sheet) renderTable(sheet); }
+}
+
+// ================================================================
+// STORAGE — Firebase-backed, falls back to localStorage
+// ================================================================
+function getVal(sk, cid, ak)   { return (dbCache[sk]?.[cid]?.[ak])        || 'Not Started'; }
+function getNotes(sk, cid)     { return (dbCache[sk]?.[cid]?.notes)        || ''; }
+function getUpdatedBy(sk, cid) { return (dbCache[sk]?.[cid]?.updatedBy)    || ''; }
+function getTs(sk, cid)        { return (dbCache[sk]?.[cid]?.ts)            || ''; }
+
+function setVal(sk, cid, ak, val) {
+  if (!dbCache[sk])      dbCache[sk]      = {};
+  if (!dbCache[sk][cid]) dbCache[sk][cid] = {};
+  const now = new Date().toISOString();
+  Object.assign(dbCache[sk][cid], { [ak]: val, ts: now, updatedBy: currentUser });
+  if (IS_FIREBASE && db) {
+    db.ref(`bdc_tracker/${sk}/${cid}`).update({ [ak]: val, ts: now, updatedBy: currentUser });
+  } else {
+    localStorage.setItem(`bdc_tracker_${sk}_${cid}_${ak}`, val);
+    localStorage.setItem(`bdc_tracker_${sk}_${cid}_ts`, now);
+  }
+}
+
+function setNotes(sk, cid, val) {
+  if (!dbCache[sk])      dbCache[sk]      = {};
+  if (!dbCache[sk][cid]) dbCache[sk][cid] = {};
+  const now = new Date().toISOString();
+  Object.assign(dbCache[sk][cid], { notes: val, ts: now, updatedBy: currentUser });
+  if (IS_FIREBASE && db) {
+    db.ref(`bdc_tracker/${sk}/${cid}`).update({ notes: val, ts: now, updatedBy: currentUser });
+  } else {
+    localStorage.setItem(`bdc_tracker_${sk}_${cid}_notes`, val);
+    localStorage.setItem(`bdc_tracker_${sk}_${cid}_ts`, now);
+  }
+}
+
+// ================================================================
+// HELPERS
+// ================================================================
+function statusPill(s) {
+  if (!s) return '<span class="status-pill pill-other">\u2014</span>';
+  const sl = s.toLowerCase();
+  if (sl.includes('opport'))  return `<span class="status-pill pill-opportunity">${s}</span>`;
+  if (sl.includes('no pipe')) return `<span class="status-pill pill-no-pipe">${s}</span>`;
+  return `<span class="status-pill pill-other">${s}</span>`;
+}
+function selectClass(val) {
+  if (val === 'In Progress') return 'status-in-progress';
+  if (val === 'Completed')   return 'status-completed';
+  return 'status-not-started';
+}
+function showToast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  setTimeout(() => t.classList.remove('show'), 2800);
+}
+
+// ================================================================
+// BUILD SHEET TABS
+// ================================================================
+const sheetState = {};
+
+function buildSheetTab(sheet) {
+  const container = document.getElementById(`tab-${sheet.key}`);
+  const customers = APP_DATA[sheet.key].customers;
+  sheetState[sheet.key] = { page: 1, filter: '', ownerFilter: '' };
+
+  const owners = [...new Set(customers.map(c => c.owner).filter(Boolean))].sort();
+
+  container.innerHTML = `
+    <div class="sheet-header">
+      <div class="sheet-title">${sheet.titleFull}</div>
+      <div class="sheet-meta">${customers.length} accounts &nbsp;|&nbsp; Use dropdowns to track activities \u2014 changes are auto-saved and shared in real-time</div>
+    </div>
+    <div class="toolbar">
+      <input class="search-box" id="search-${sheet.key}" placeholder="Search by name or owner..." autocomplete="off">
+      <select class="filter-select" id="ownerFilter-${sheet.key}">
+        <option value="">All Account Owners</option>
+        ${owners.map(o => `<option value="${o}">${o}</option>`).join('')}
+      </select>
+      <button class="export-btn" id="export-${sheet.key}">Export CSV</button>
+      <button class="save-all-btn" id="saveAll-${sheet.key}">&#10004; Auto-Saved to Cloud</button>
+    </div>
+    <div class="table-wrap">
+      <table id="table-${sheet.key}">
+        <thead>
+          <tr>
+            ${sheet.cols.map(c => `<th style="min-width:${c.w}">${c.h}</th>`).join('')}
+            ${ACTIVITIES.map(a => `<th class="activity-col" style="min-width:160px">${a.label}</th>`).join('')}
+            <th class="activity-col" style="min-width:220px">Notes &amp; Updates</th>
+          </tr>
+        </thead>
+        <tbody id="tbody-${sheet.key}"></tbody>
+      </table>
+    </div>
+    <div class="pager" id="pager-${sheet.key}"></div>
+  `;
+
+  document.getElementById(`search-${sheet.key}`).addEventListener('input', e => {
+    sheetState[sheet.key].filter = e.target.value.toLowerCase();
+    sheetState[sheet.key].page   = 1;
+    renderTable(sheet);
+  });
+  document.getElementById(`ownerFilter-${sheet.key}`).addEventListener('change', e => {
+    sheetState[sheet.key].ownerFilter = e.target.value;
+    sheetState[sheet.key].page        = 1;
+    renderTable(sheet);
+  });
+  document.getElementById(`saveAll-${sheet.key}`).addEventListener('click', () => {
+    showToast('All changes are automatically saved and shared with the team');
+    document.querySelectorAll(`#tbody-${sheet.key} tr.row-dirty`).forEach(r => r.classList.remove('row-dirty'));
+  });
+  document.getElementById(`export-${sheet.key}`).addEventListener('click', () => exportCSV(sheet));
+
+  renderTable(sheet);
+}
+
+// ================================================================
+// TABLE RENDERING
+// ================================================================
+function getFilteredCustomers(sheet) {
+  const st = sheetState[sheet.key];
+  return APP_DATA[sheet.key].customers.filter(c => {
+    const q = st.filter, o = st.ownerFilter;
+    const matchQ = !q || (c.name||'').toLowerCase().includes(q) || (c.owner||'').toLowerCase().includes(q) || (c.id||'').includes(q);
+    const matchO = !o || c.owner === o;
+    return matchQ && matchO;
+  });
+}
+
+function renderTable(sheet) {
+  const st      = sheetState[sheet.key];
+  const filtered = getFilteredCustomers(sheet);
+  const total   = filtered.length;
+  const pages   = Math.ceil(total / PAGE_SIZE) || 1;
+  st.page       = Math.min(st.page, pages);
+  const start   = (st.page - 1) * PAGE_SIZE;
+  const paged   = filtered.slice(start, start + PAGE_SIZE);
+  const tbody   = document.getElementById(`tbody-${sheet.key}`);
+
+  if (paged.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="99"><div class="empty-state"><div>No customers found</div></div></td></tr>`;
+  } else {
+    tbody.innerHTML = paged.map(cust => {
+      const dataCols  = sheet.cols.map(c => `<td>${c.f(cust)}</td>`).join('');
+      const actCols   = ACTIVITIES.map(act => {
+        const val  = getVal(sheet.key, cust.id, act.key);
+        const cls  = selectClass(val);
+        const opts = PROGRESS_OPTIONS.map(o => `<option${o===val?' selected':''}>${o}</option>`).join('');
+        return `<td class="activity-cell"><select class="activity-select ${cls}" data-sheet="${sheet.key}" data-cust="${cust.id}" data-act="${act.key}">${opts}</select></td>`;
+      }).join('');
+      const notes      = getNotes(sheet.key, cust.id);
+      const updatedBy  = getUpdatedBy(sheet.key, cust.id);
+      const ts         = getTs(sheet.key, cust.id);
+      const updHtml    = updatedBy
+        ? `<div class="td-updated-by">&#128100; ${updatedBy}${ts ? ' &middot; ' + new Date(ts).toLocaleDateString() : ''}</div>`
+        : '';
+      const notesCol   = `<td><textarea class="notes-input" data-sheet="${sheet.key}" data-cust="${cust.id}" placeholder="Add notes...">${notes}</textarea>${updHtml}</td>`;
+      return `<tr data-cust="${cust.id}">${dataCols}${actCols}${notesCol}</tr>`;
+    }).join('');
+
+    tbody.querySelectorAll('.activity-select').forEach(sel => {
+      sel.addEventListener('change', function() {
+        const { sheet: sk, cust: cid, act: ak } = this.dataset;
+        setVal(sk, cid, ak, this.value);
+        this.className = `activity-select ${selectClass(this.value)}`;
+        this.closest('tr').classList.add('row-dirty');
+        renderDashboard();
+      });
+    });
+    tbody.querySelectorAll('.notes-input').forEach(inp => {
+      inp.addEventListener('focus',  () => { isTyping = true;  });
+      inp.addEventListener('blur',   () => { isTyping = false; });
+      inp.addEventListener('input', function() {
+        const { sheet: sk, cust: cid } = this.dataset;
+        setNotes(sk, cid, this.value);
+        this.closest('tr').classList.add('row-dirty');
+      });
+    });
+  }
+
+  // Pager
+  const pager = document.getElementById(`pager-${sheet.key}`);
+  pager.innerHTML = '';
+  const info = document.createElement('span');
+  info.textContent = `Showing ${Math.min(start+1,total)}\u2013${Math.min(start+PAGE_SIZE,total)} of ${total} accounts`;
+  pager.appendChild(info);
+
+  const prevBtn = document.createElement('button');
+  prevBtn.textContent = '\u2190 Prev';
+  prevBtn.className   = 'page-btn';
+  prevBtn.disabled    = st.page <= 1;
+  prevBtn.addEventListener('click', () => { st.page--; renderTable(sheet); });
+  pager.appendChild(prevBtn);
+
+  for (let p = Math.max(1, st.page-2); p <= Math.min(pages, st.page+2); p++) {
+    const pb = document.createElement('button');
+    pb.textContent = p;
+    pb.className   = 'page-btn' + (p === st.page ? ' active' : '');
+    const pp = p;
+    pb.addEventListener('click', () => { st.page = pp; renderTable(sheet); });
+    pager.appendChild(pb);
+  }
+
+  const nextBtn = document.createElement('button');
+  nextBtn.textContent = 'Next \u2192';
+  nextBtn.className   = 'page-btn';
+  nextBtn.disabled    = st.page >= pages;
+  nextBtn.addEventListener('click', () => { st.page++; renderTable(sheet); });
+  pager.appendChild(nextBtn);
+}
+
+// ================================================================
+// EXPORT CSV
+// ================================================================
+function exportCSV(sheet) {
+  const customers  = APP_DATA[sheet.key].customers;
+  const actHeaders = ACTIVITIES.map(a => a.label);
+  const headers    = ['Customer ID','Customer Name','Account Owner',...actHeaders,'Notes','Updated By'];
+  const rows = customers.map(c => {
+    const acts  = ACTIVITIES.map(a => getVal(sheet.key, c.id, a.key));
+    const notes = getNotes(sheet.key, c.id);
+    const by    = getUpdatedBy(sheet.key, c.id);
+    return [c.id, c.name, c.owner, ...acts, notes, by].map(v => `"${(v||'').toString().replace(/"/g,'""')}"`);
+  });
+  const csv  = [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
+  const blob = new Blob([csv], {type:'text/csv'});
+  const url  = URL.createObjectURL(blob);
+  const a    = document.createElement('a');
+  a.href = url; a.download = `${sheet.key}_activities.csv`;
+  a.click(); URL.revokeObjectURL(url);
+}
+
+// ================================================================
+// DASHBOARD
+// ================================================================
+let chartOverall=null, chartBySheet=null, chartByActivity=null;
+
+function getStats() {
+  let totalCusts=0, totalActs=0, completedActs=0, inProgressActs=0;
+  const sheetStats = [];
+  const actStats   = ACTIVITIES.map(a => ({ key:a.key, label:a.label, ns:0, ip:0, done:0 }));
+  SHEETS.forEach(sheet => {
+    const customers = APP_DATA[sheet.key].customers;
+    totalCusts += customers.length;
+    let sheetDone=0, sheetIP=0, sheetNS=0;
+    customers.forEach(c => {
+      ACTIVITIES.forEach((act, ai) => {
+        const v = getVal(sheet.key, c.id, act.key);
+        totalActs++;
+        if (v==='Completed')      { completedActs++;  sheetDone++; actStats[ai].done++; }
+        else if (v==='In Progress') { inProgressActs++; sheetIP++;   actStats[ai].ip++;   }
+        else                        { sheetNS++;         actStats[ai].ns++;  }
+      });
+    });
+    sheetStats.push({ label: sheet.label, done: sheetDone, ip: sheetIP, ns: sheetNS });
+  });
+  return { totalCusts, totalActs, completedActs, inProgressActs, notStarted: totalActs-completedActs-inProgressActs, sheetStats, actStats };
+}
+
+function renderDashboard() {
+  const s     = getStats();
+  const pct   = s.totalActs > 0 ? Math.round(s.completedActs / s.totalActs * 100) : 0;
+  const ipPct = s.totalActs > 0 ? Math.round(s.inProgressActs / s.totalActs * 100) : 0;
+
+  document.getElementById('kpiCards').innerHTML = `
+    <div class="kpi-card">
+      <div class="kpi-val">${s.totalCusts}</div>
+      <div class="kpi-label">Total Customers</div>
+      <div class="kpi-sub">Across 4 pipeline groups</div>
+    </div>
+    <div class="kpi-card" style="border-top-color:#28a745">
+      <div class="kpi-val" style="color:#155724">${s.completedActs}</div>
+      <div class="kpi-label">Completed Activities</div>
+      <div class="kpi-sub">${pct}% of all activity slots</div>
+    </div>
+    <div class="kpi-card" style="border-top-color:#ffc107">
+      <div class="kpi-val" style="color:#856404">${s.inProgressActs}</div>
+      <div class="kpi-label">In Progress</div>
+      <div class="kpi-sub">${ipPct}% of all activity slots</div>
+    </div>
+    <div class="kpi-card" style="border-top-color:#EAECEE">
+      <div class="kpi-val" style="color:#666">${s.notStarted}</div>
+      <div class="kpi-label">Not Yet Started</div>
+      <div class="kpi-sub">${100-pct-ipPct}% of all activity slots</div>
+    </div>
+  `;
+
+  const ctxO = document.getElementById('chartOverall').getContext('2d');
+  if (chartOverall) chartOverall.destroy();
+  chartOverall = new Chart(ctxO, {
+    type: 'doughnut',
+    data: { labels: ['Not Started','In Progress','Completed'],
+      datasets: [{ data: [s.notStarted, s.inProgressActs, s.completedActs],
+        backgroundColor: ['#EAECEE','#ffc107','#28a745'], borderWidth: 2, borderColor: '#fff' }] },
+    options: { responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { display: false },
+        tooltip: { callbacks: { label: ctx => ` ${ctx.label}: ${ctx.parsed} activities` } } },
+      cutout: '65%' }
+  });
+
+  const ctxS = document.getElementById('chartBySheet').getContext('2d');
+  if (chartBySheet) chartBySheet.destroy();
+  chartBySheet = new Chart(ctxS, {
+    type: 'bar',
+    data: { labels: s.sheetStats.map(ss => ss.label.length > 20 ? ss.label.substring(0,18)+'\u2026' : ss.label),
+      datasets: [
+        { label:'Completed',   data: s.sheetStats.map(ss=>ss.done), backgroundColor:'#28a745' },
+        { label:'In Progress', data: s.sheetStats.map(ss=>ss.ip),   backgroundColor:'#ffc107' },
+        { label:'Not Started', data: s.sheetStats.map(ss=>ss.ns),   backgroundColor:'#EAECEE' },
+      ] },
+    options: { responsive: true, maintainAspectRatio: false,
+      scales: { x:{stacked:true,ticks:{font:{size:11}}}, y:{stacked:true,ticks:{font:{size:11}}} },
+      plugins: { legend: { position:'bottom', labels:{font:{size:11}} } } }
+  });
+
+  const ctxA = document.getElementById('chartByActivity').getContext('2d');
+  if (chartByActivity) chartByActivity.destroy();
+  chartByActivity = new Chart(ctxA, {
+    type: 'bar',
+    data: { labels: s.actStats.map(a => a.label),
+      datasets: [
+        { label:'Completed',   data: s.actStats.map(a=>a.done), backgroundColor:'#28a745', borderRadius:4 },
+        { label:'In Progress', data: s.actStats.map(a=>a.ip),  backgroundColor:'#ffc107', borderRadius:4 },
+        { label:'Not Started', data: s.actStats.map(a=>a.ns),  backgroundColor:'#EAECEE', borderRadius:4 },
+      ] },
+    options: { responsive: true, maintainAspectRatio: false,
+      scales: { x:{stacked:true}, y:{stacked:true,beginAtZero:true} },
+      plugins: { legend: { position:'bottom' } } }
+  });
+
+  // Recent updates — from shared Firebase cache (all team members' changes)
+  const entries = [];
+  SHEETS.forEach(sheet => {
+    APP_DATA[sheet.key].customers.forEach(c => {
+      const cdata = dbCache[sheet.key]?.[c.id];
+      if (cdata?.ts) entries.push({ ts: cdata.ts, name: c.name, owner: c.owner, sheet: sheet.label, updatedBy: cdata.updatedBy || '\u2014' });
+    });
+  });
+  entries.sort((a,b) => b.ts.localeCompare(a.ts));
+  const recent = entries.slice(0, 12);
+  const ru = document.getElementById('recentUpdates');
+  if (recent.length === 0) {
+    ru.innerHTML = '<p style="padding:24px;text-align:center;color:#999;font-size:13px">No updates yet. Start by selecting a status in any customer row.</p>';
+  } else {
+    ru.innerHTML = `<table class="recent-table">
+      <thead><tr><th>Customer</th><th>Account Owner</th><th>Pipeline Group</th><th>Updated By</th><th>Last Updated</th></tr></thead>
+      <tbody>${recent.map(e => `<tr>
+        <td style="font-weight:600">${e.name}</td><td style="color:#666">${e.owner}</td>
+        <td>${e.sheet}</td>
+        <td style="color:#0070F2;font-weight:600">${e.updatedBy}</td>
+        <td style="color:#666;font-size:12px">${new Date(e.ts).toLocaleString()}</td>
+      </tr>`).join('')}</tbody>
+    </table>`;
+  }
+}
+
+// ================================================================
+// TAB NAVIGATION
+// ================================================================
+document.getElementById('tabBar').addEventListener('click', function(e) {
+  const btn = e.target.closest('.tab-btn');
+  if (!btn) return;
+  const tab = btn.dataset.tab;
+  document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+  document.getElementById(`tab-${tab}`).classList.add('active');
+  if (tab === 'dashboard') renderDashboard();
+});
+
+// ================================================================
+// INIT
+// ================================================================
+promptUserName();      // show name modal on first visit
+updateConnectionUI();  // initial connection status
+SHEETS.forEach(s => buildSheetTab(s));
+renderDashboard();
+</script>
+</body>
+</html>
